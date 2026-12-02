@@ -279,7 +279,7 @@ function slopeW(pts) {
 }
 function weightWhy(from, to) {
   const s = S(), rows = calcMeasurements(s, Meas()), t = todayISO();
-  if (!from) { if (rows.length < 5) return { state: 'malo', causes: [] }; const a = rows[rows.length - 1]; from = addDays(a.date, -14); to = addDays(a.date, -1); }
+  if (!from) { from = addDays(t, -14); to = addDays(t, -1); }
   if (from < s.start_date) from = s.start_date;
   const end = to < t ? to : addDays(t, -1);
   const pts = rows.filter(r => r.date >= from && r.date <= addDays(to, 1));
@@ -384,9 +384,11 @@ function periodStats(from, to) {
 }
 /* Trend: sklon přímky přes vážení za posledních 21 dní (kg/týden, kladné = hubne) */
 function trend21() {
-  const rows = calcMeasurements(S(), Meas()); if (!rows.length) return null;
-  const last = rows[rows.length - 1]; const r = rows.filter(x => x.idx > last.idx - 21);
+  const t = todayISO(), from = addDays(t, -20);
+  const r = calcMeasurements(S(), Meas()).filter(x => x.date >= from && x.date <= t);
   if (r.length < 5) return null;
+  const last = r[r.length - 1];
+  if (last.date < addDays(t, -6)) return null;
   const mx = r.reduce((t, x) => t + x.idx, 0) / r.length, my = r.reduce((t, x) => t + x.weight, 0) / r.length;
   const sxx = r.reduce((t, x) => t + (x.idx - mx) ** 2, 0); if (!sxx) return null;
   const slope = r.reduce((t, x) => t + (x.idx - mx) * (x.weight - my), 0) / sxx;
@@ -667,60 +669,67 @@ A.help = (el, key) => { const h = HELP[key]; if (!h) return;
    každých 8 týdnech deficitu; „plnění“ = jaká část plánovaného deficitu se opravdu stane. */
 function simGoal(rate, adh, brk, w0, from, goal) {   // goal: jiná cílová váha (mezicíle fází), jinak cíl trenéra
   const s = S(), gw = goal != null ? goal : s.goal_weight; let w = w0, d = from, dw = 0, pause = false;
+  if (w > gw && (rate <= 0 || adh <= 0)) return null;
+  const scheduled = brk === 'scheduled';
   for (let k = 0; k < 520; k++) {
     if (w <= gw) return d;
-    if (brk && dw > 0 && dw % 8 === 0 && !pause) { pause = true; d = addDays(d, 7); continue; }
+    if (brk === true && dw > 0 && dw % 8 === 0 && !pause) { pause = true; d = addDays(d, 7); continue; }
     pause = false;
     const b = calcBase(s, w, s.walk_min, 0, s.walk_kmh, 0, 0);
     const def = Math.min(rate / 100 * w * KG_KCAL / 7, Math.max(0, b.totalOut - b.floor));
-    w -= def * 7 / KG_KCAL * adh; dw++; d = addDays(d, 7);
+    let activeDays = 7;
+    if (scheduled && (s.maint_weeks || []).length) {
+      for (let i = 0; i < 7; i++) if (isMaintWeek(s, addDays(d, i))) activeDays--;
+    }
+    w -= def * activeDays / KG_KCAL * adh; dw++; d = addDays(d, 7);
   }
   return null;
 }
 function goalCheck() {
-  const s = S(), t = todayISO(), ov = calcOverview(s, Meas()), tr = trend21();
+  const s = S(), t = todayISO(), ov = calcOverview(s, Meas().filter(m => m.date <= t)), tr = trend21();
   if (!tr || s.maintain || ov.cur <= s.goal_weight) return null;
   const w = ov.cur, from = addDays(s.start_date, tr.from), to = addDays(s.start_date, tr.at), len = Math.max(1, daysBetween(from, to));
   // plán za stejné dny jako trend – s tempem, které tehdy platilo (přestávka = 0)
   let pk = 0; for (let d = from; d < to; d = addDays(d, 1)) pk += w * effSettings(s, d).rate_pct / 100 / 7;
-  const planWk = pk / len * 7, planNow = w * effSettings(s, t).rate_pct / 100;
-  const adh = planWk > 0.05 ? Math.max(0, tr.perWeek / planWk) : 1;
+  const planWk = pk / len * 7;
+  const adh = planWk > 0.05 ? Math.max(0, tr.perWeek / planWk) : null;
   const target = goalTermin();
   // nejnižší tempo do 1 % (bezpečné maximum), které termín stihne s přestávkami po 8 týdnech
-  let req = null; for (let r = 0.4; r <= 1.0001; r += 0.05) { const dd = simGoal(r, 1, true, w, t); if (dd && dd <= target) { req = Math.round(r * 100) / 100; break; } }
-  const recRate = req == null ? 1 : Math.max(0.5, req);
-  const R = periodStats(from, to);
+  let req = null; for (let pct = 50; pct <= 100; pct += 5) { const r = pct / 100, dd = simGoal(r, 1, true, w, t); if (dd && dd <= target) { req = r; break; } }
+  const recRate = req ?? 1;
+  const R = periodStats(addDays(t, -21), addDays(t, -1));
+  const needsLogs = !R.conf || R.conf < R.n * 0.5;
   const b = calcBase(s, w, s.walk_min, 0, s.walk_kmh, 0, 0);
   // Energetická bilance za dny trendu: výdej z celkových kroků (zapsané nebo průměr z Health) –
   // nezáleží na tom, kolik z nich byla plánovaná chůze. Skutečný deficit z úbytku váhy.
   // Odhad příjmu = výdej − deficit; proti limitu, který appka ty dny ukazovala.
-  let En = 0, Ln = 0, St = 0, Pl = 0, nE = 0;
+  let En = 0, Ln = 0, St = 0, Pl = 0, nE = 0, nHealth = 0;
   for (let d = from; d < to; d = addDays(d, 1)) { const st = stepsTotalFor(d); if (!st) continue; const wd = currentWeight();
     const bmr = calcBase(s, wd, 0, 0, s.walk_kmh, 0, 0).bmr; En += bmr * SED + st.v * kcalPerStep(wd); St += st.v;
-    const ev = evaluateDay(d); Ln += ev.d.base.planLimit; const ap = dayActivityPlan(d); Pl += Math.min(WALK_PLAN_MAX, Number(ap.walk_min) || 0) * stepsPerMin(ap.walk_kmh || s.walk_kmh) + stepsTarget(s); nE++; }
+    const ev = evaluateDay(d); Ln += ev.d.base.planLimit; const ap = dayActivityPlan(d); Pl += Math.min(WALK_PLAN_MAX, Number(ap.walk_min) || 0) * stepsPerMin(ap.walk_kmh || s.walk_kmh) + stepsTarget(s);
+    nE++; if (st.src === 'health') nHealth++;
+  }
   const realDef = tr.perWeek * KG_KCAL / 7;
   const sitP = sitStats(from, addDays(to, -1));
-  const energy = nE >= len * 0.6 ? { out: En / nE, steps: St / nE, stepsPlan: Pl / nE, limit: Ln / nE, intake: En / nE - realDef, over: En / nE - realDef - Ln / nE, realDef, sit: sitP, src: (S().steps_hist || []).length && R.stepsN < 5 ? 'Apple Health' : 'zápisy' } : null;
-  // s bilancí z kroků je plán = výdej − limit (celý pohyb, ne odhad faktoru) – jedno číslo všude
-  const planWkE = energy ? Math.max(0.05, (energy.out - energy.limit) * 7 / KG_KCAL) : planWk;
-  const adhE = energy ? Math.max(0, tr.perWeek / planWkE) : adh;
-  return { w, tr, planWk: planWkE, planNow, adh: adhE, target, hasDate: !!s.goal_date, req, recRate, R,
-    gapKcal: energy ? Math.max(0, energy.over) : Math.max(0, (planWk - tr.perWeek) * KG_KCAL / 7),
-    dCur: simGoal(s.rate_pct, 1, false, w, t), dCurAdh: simGoal(s.rate_pct, Math.min(1, adh), false, w, t),
+  const stepsSource = !nHealth ? 'denní zápisy' : nHealth === nE ? 'Apple Health' : 'denní zápisy a Apple Health';
+  const energy = nE >= len * 0.6 ? { out: En / nE, steps: St / nE, stepsPlan: Pl / nE, limit: Ln / nE, intake: En / nE - realDef, sit: sitP, src: stepsSource } : null;
+  return { w, tr, planWk, adh, target, hasDate: !!s.goal_date, req, recRate, R, needsLogs,
+    dCur: simGoal(s.rate_pct, 1, 'scheduled', w, t), dCurAdh: adh == null ? null : simGoal(s.rate_pct, adh, 'scheduled', w, t),
     dRec: simGoal(recRate, 1, true, w, t), dRec80: simGoal(recRate, 0.8, true, w, t), dTrend: goalForecast(s, ov).date || null,
     factorRisk: R.stepsN < 5 && !b.autoSteps && !energy ? Math.round(b.bmr * (s.activity - 1.2)) : 0, bmr: b.bmr, energy };
 }
+function goalLogsText(R) {
+  return `Potvrzených dnů je ${R.conf || 0} z ${R.n || 0}. Domluv s Robertem, ať večer potvrdí den a zapíše kroky.`;
+}
 /* signál pro trenéra: neplní plán → co změnit a proč (jeden řádek, detail v listu) */
 function goalSignal() {
-  const g = goalCheck(); if (!g || g.tr.n < 10) return null;
-  const late = g.dTrend && g.target ? daysBetween(g.target, g.dTrend) : 0;
-  if (g.adh >= 0.8 && late <= 28) return null;
-  const blind = g.R.conf < g.R.n * 0.5; const E = g.energy;
-  const why = E ? (E.over > 150 ? `Pohyb sedí (${fmt0(E.steps)} kroků denně podle ${E.src}, plán ${fmt0(E.stepsPlan)}), potíž je jídlo: z výdeje a úbytku vychází příjem ~${fmt0(E.intake)} kcal denně, limit byl ${fmt0(E.limit)} – o ~${fmt0(E.over)} kcal víc.` : `Příjem podle výdeje a úbytku sedí s limitem (~${fmt0(E.intake)} kcal) – rozdíl je spíš voda nebo výdej, počkej na další týden vážení.`) : blind ? `Příčinu appka neurčí – za poslední 3 týdny ${g.R.conf} potvrzených dnů a ${g.R.stepsN}× kroky, neví, jestli jí víc, nebo se hýbe míň.` : 'Rozbor příčin je na Přehledu v Kde je potíž.';
-  const rec = !g.hasDate ? `Zadej v Plánu termín cíle – appka spočítá, jaké tempo na něj stačí.` : g.req == null ? `Termín ${czDate(g.target)} je i s tempem 1 % nereálný – rozhodni v Přeplánovat.` : g.adh < 0.8 ? `Zvyšovat tempo nepomůže, dokud plní ${Math.round(g.adh * 100)} % plánu. Tempo ${String(g.recRate).replace('.', ',')} % s přestávkou po 8 týdnech stihne ${czDate(g.target)}, když plán dodrží.` : `Na termín ${czDate(g.target)} stačí tempo ${String(g.recRate).replace('.', ',')} % s přestávkami.`;
-  return { lv: g.adh < 0.6 || late > 60 ? 1 : 2, key: 'cilcheck', em: '🎯', head: `Hubne ${fmt2(g.tr.perWeek)} kg/týden místo ${fmt2(g.planWk)} – plní plán na ${Math.round(g.adh * 100)} %.`,
-    text: `Chybí ~${fmt0(g.gapKcal)} kcal deficitu denně, cíl se tímhle tempem posouvá na ${g.dTrend ? czDate(g.dTrend) : 'neurčito'}${late > 0 ? ` (${ymd(g.target, g.dTrend).short} po termínu)` : ''}. ${why} ${rec}`,
-    go: 'A.goalCheckSheet()', label: 'Co změnit' };
+  const g = goalCheck(); if (!g || g.adh == null || g.tr.n < 10) return null;
+  const late = g.dCurAdh ? daysBetween(g.target, g.dCurAdh) : Infinity;
+  if (g.adh >= 0.8 && late <= 0) return null;
+  const forecast = g.dCurAdh ? `Odhad cíle ${czDate(g.dCurAdh)}.` : 'Při současném plnění model termín neukazuje.';
+  return { lv: g.adh < 0.6 || late > 60 ? 1 : 2, key: 'cilcheck', em: '🎯', head: `Za poslední 3 týdny plní ${Math.round(g.adh * 100)} % plánovaného úbytku.`,
+    text: `${forecast} ${g.needsLogs ? goalLogsText(g.R) : 'V rozboru porovnej potvrzené dny s plánem a zkontroluj záznamy pohybu.'}`,
+    go: 'A.goalCheckSheet()', label: 'Rozbor cíle' };
 }
 
 /* Jídla „podle situace“ (7. 10. 2026): za neodhadnuté appka počítá cíl chodu, skutečnost bývá
@@ -739,8 +748,11 @@ function sitStats(from, to) { const s = S(); let n = 0, sit = 0, est = 0, kc = 0
    když už ho nejde bezpečně stihnout – výslovně, s potvrzením a počítadlem posunů. */
 const REPLAN_DAYS = 28, REPLAN_ADH = 0.7;
 function trendN(days) {
-  const rows = calcMeasurements(S(), Meas()); if (!rows.length) return null;
-  const last = rows[rows.length - 1]; const r = rows.filter(x => x.idx > last.idx - days); if (r.length < 8) return null;
+  const t = todayISO(), from = addDays(t, 1 - days);
+  const r = calcMeasurements(S(), Meas()).filter(x => x.date >= from && x.date <= t);
+  if (r.length < 8) return null;
+  const last = r[r.length - 1];
+  if (last.date < addDays(t, -6)) return null;
   const mx = r.reduce((t, x) => t + x.idx, 0) / r.length, my = r.reduce((t, x) => t + x.weight, 0) / r.length;
   const sxx = r.reduce((t, x) => t + (x.idx - mx) ** 2, 0); if (!sxx) return null;
   const slope = r.reduce((t, x) => t + (x.idx - mx) * (x.weight - my), 0) / sxx;
@@ -775,10 +787,11 @@ function replanCheck() {
 }
 function replanSignal() {
   const r = replanCheck(); if (!r) return null;
+  if (r.sit === 1) return { lv: 1, key: 'preplan', em: '🧭', head: 'Nejdřív doplnit zápisy',
+    text: goalLogsText({ conf: r.conf, n: r.len }), go: 'A.replanSheet()', label: 'Zkontrolovat podklady' };
   const pct = Math.round(r.adh * 100);
   const head = `${Math.round(r.len / 7)} týdny pod 70 % plánu (plní ${pct} %) – přeplánovat s termínem ${czDate(r.termin)}`;
-  const txt = r.sit === 1 ? `Robert nezapisuje (${r.conf} z ${r.len} dnů potvrzených) – nejdřív zápisy, jinak nejde poznat, co opravit. Termín ${czDate(r.termin)} drží ${r.req != null ? `tempo ${String(r.req).replace('.', ',')} %` : 'už jen s posunem'}.`
-    : r.sit === 2 ? `Zapisuje a drží limit, a hubne pomaleji: skutečný výdej vychází o ~${fmt0(-r.corr)} kcal nižší, než počítá vzorec. Oprav výdej – limit klesne, termín zůstane.`
+  const txt = r.sit === 2 ? `Potvrzené dny ukazují příjem blízko limitu. Odhad výdeje se od plánu liší přibližně o ${fmt0(Math.abs(r.corr))} kcal/den. Před změnou ověř zápisy jídel a pohybu.`
     : `Limit nedrží (~${fmt0(r.intake - r.limit)} kcal denně navíc). Nejdřív oprav příčinu; plán od dneška ${r.req != null ? `s tempem ${String(r.req).replace('.', ',')} % stihne termín ${czDate(r.termin)}` : 'termín bezpečně nestihne'}.`;
   return { lv: 1, key: 'preplan', em: '🧭', head, text: txt, go: 'A.replanSheet()', label: 'Přeplánovat' };
 }

@@ -33,56 +33,64 @@ VIEWS.klient = function () {
    3 Co udělat? (doCard – doporučení s náhledem, zpráva pro Roberta, průvodce týdnem)
    Pak důkazy: Průběh, Fáze cesty, Obvody. Čísla jsou měřidla (kpi), vysvětlení v bublinách. */
 const yr2 = d => czDateShort(d) + String(parseISO(d).getFullYear()).slice(2);
+const GOAL_DATA_HINT = 'Pro odhad je potřeba aspoň 5 vážení za poslední 3 týdny, z toho aspoň jedno za posledních 7 dní.';
+const goalPercent = g => g.adh == null ? 'bez srovnatelného tempa v plánu' : `plnění ${Math.round(g.adh * 100)} %`;
+function goalUnavailable(s) {
+  const last = calcMeasurements(s, Meas()).filter(r => r.date <= todayISO()).pop();
+  if (last && last.avg <= s.goal_weight) return `Cíl dosažený k ${czDate(last.date)}. Průměr váhy byl ${fmt1(last.avg)} kg.`;
+  return s.maintain ? 'V plánu je zapnuté udržování váhy.' : GOAL_DATA_HINT;
+}
 function goalHero(s) {
   const g = goalCheck(), t = todayISO();
   if (!g) { const R = periodStats(addDays(t, -21), addDays(t, -1));
     return `<div class="card ghero"><div class="gq"><span class="gn">1</span><h2>Stihne Robert cíl?</h2></div>
-      <div class="gverd none">${s.maintain ? 'Udržování – cíl je splněný.' : 'Na odhad je potřeba aspoň 5 vážení za poslední 3 týdny.'}</div>
+      <div class="gverd none">${esc(goalUnavailable(s))}</div>
       ${R.empty ? '' : `<div class="mstrip">${kpi('Vážení · 3 týdny', R.weigh, R.wDays, { ic: 'scale', big: true, cnt: true })}</div>`}</div>`; }
-  const T = g.target, dNow = g.dCurAdh, late = dNow ? daysBetween(T, dNow) : 9999, c = late <= 7 ? 'ok' : late <= 42 ? 'warn' : 'bad';
-  const verd = !dNow ? `Takhle cíl ${fmt1(s.goal_weight)} kg nedosáhne.`
-    : late <= 7 ? `Ano – když bude plnit jako teď, cíl ${fmt1(s.goal_weight)} kg ${czDate(dNow)}, termín ${czDate(T)}.`
-    : `Takhle ne – když bude plnit jako teď (${Math.round(g.adh * 100)} %), cíl ${fmt1(s.goal_weight)} kg až ${czDate(dNow)}, o ${ymd(T, dNow).text} po termínu.`;
+  const T = g.target, dNow = g.dCurAdh, late = dNow ? daysBetween(T, dNow) : Infinity;
+  const c = g.adh == null ? 'none' : late <= 0 ? 'ok' : late <= 42 ? 'warn' : 'bad';
+  const verd = g.adh == null ? 'Za sledované období chybí srovnatelné tempo v plánu. Datum při současném plnění nejde odhadnout.'
+    : !dNow ? `Při současném plnění model neukazuje datum dosažení ${fmt1(s.goal_weight)} kg.`
+    : late <= 0 ? `Podle odhadu včas. Cíl ${fmt1(s.goal_weight)} kg kolem ${czDate(dNow)}, termín ${czDate(T)}.`
+    : `Podle odhadu po termínu. Cíl ${fmt1(s.goal_weight)} kg kolem ${czDate(dNow)}, o ${ymd(T, dNow).text} později.`;
   const planDef = g.planWk * KG_KCAL / 7, realDef = g.tr.perWeek * KG_KCAL / 7;
-  const termCell = `<div class="mt big ${c}" title="${esc(`Když bude plnit plán jako poslední 3 týdny (${Math.round(g.adh * 100)} %): ${dNow ? czDate(dNow) : 'nedosáhne'}; termín ${czDate(T)}${s.goal_date ? '' : ' (z plánu – zadej vlastní)'}.`)}"><div class="mth"><span class="mic">${ico('target')}</span><span class="mlab">Cíl ${fmt1(s.goal_weight)} kg${hq('terminCile')}</span></div><b class="mtv">${dNow ? yr2(dNow) : '–'}</b><div class="mtf"><span>termín ${yr2(T)}</span><em class="pl ${c}">${late <= 7 ? 'stihne' : dNow ? '+' + ymd(T, dNow).short : 'ne'}</em></div></div>`;
+  const termCell = `<div class="mt big ${c}" title="${esc(`Odhad při současném plnění (${goalPercent(g)}). Termín ${czDate(T)}${g.hasDate ? '' : ' podle plánu'}.`)}"><div class="mth"><span class="mic">${ico('target')}</span><span class="mlab">Cíl ${fmt1(s.goal_weight)} kg${hq('terminCile')}</span></div><b class="mtv">${dNow ? yr2(dNow) : '–'}</b><div class="mtf"><span>termín ${yr2(T)}</span><em class="pl ${c}">${late <= 0 ? 'včas' : dNow ? 'po termínu' : 'bez odhadu'}</em></div></div>`;
   const cells = [termCell,
     kpi('Tempo · 3 týdny', g.tr.perWeek, g.planWk, { ic: 'trend', big: true, f: v => (v > 0.005 ? '−' : '+') + fmt2(Math.abs(v)), fd: fmt2, u: ' kg/t', eps: 0.005, help: 'pTempo', why: 'Plnění = skutečný úbytek ÷ plánovaný za stejné dny.' }),
-    kpi('Deficit / den', Math.round(realDef), Math.round(planDef), { ic: 'flame', big: true, u: ' kcal', eps: 20, help: 'dDeficit', why: 'Skutečný deficit z úbytku váhy proti plánu.' }),
-    (R3 => kpi('Potvrzené dny · 3 t', R3.conf, R3.n, { ic: 'check', big: true, cnt: true, why: 'Bez potvrzených dnů appka neví, co Robert jedl.' }))(periodStats(addDays(t, -21), addDays(t, -1)))];
+    kpi('Odhad deficitu / den', Math.round(realDef), Math.round(planDef), { ic: 'flame', big: true, u: ' kcal', eps: 20, help: 'dDeficit', why: 'Odhad z vývoje váhy proti plánu.' }),
+    kpi('Potvrzené dny · 3 t', g.R.conf, g.R.n, { ic: 'check', big: true, cnt: true, why: 'Bez potvrzených dnů appka neví, co Robert jedl.' })];
   // varianty: kdy dosáhne cíle – osa od dneška, svislá čára = termín
-  const sc = [[`Jako teď · plní ${Math.round(g.adh * 100)} %`, g.dCurAdh, 'plnění jako poslední 3 týdny, současné tempo'], ['Splní plán na 100 %', g.dCur, `tempo ${String(s.rate_pct).replace('.', ',')} % bez přestávek`],
+  const sc = [[`Jako teď · ${goalPercent(g)}`, g.dCurAdh, 'současné plnění a naplánované přestávky'], ['Splní plán na 100 %', g.dCur, 'současné tempo a naplánované přestávky'],
     [`${g.hasDate && g.req != null ? 'Doporučeno' : 'Bezpečné maximum'} ${String(g.recRate).replace('.', ',')} %`, g.dRec, 's přestávkou po 8 týdnech, plnění 100 %']];
   const ds = sc.map(x => x[1]).filter(Boolean).concat(T), end = addDays(ds.sort().pop(), 21), span = Math.max(30, daysBetween(t, end)), px = d => Math.max(2, Math.min(100, daysBetween(t, d) / span * 100));
-  const lane = ([l, d, tip]) => { const cc = !d ? 'bad' : daysBetween(T, d) <= 7 ? 'ok' : daysBetween(T, d) <= 42 ? 'warn' : 'bad';
-    return `<div class="gl" title="${esc(tip)}"><span class="gll">${esc(l)}</span><div class="glt">${d ? `<i class="${cc}" style="width:${px(d)}%"></i><b class="${px(d) > 82 ? 'in' : ''}" style="left:${px(d)}%">${yr2(d)}</b>` : '<b class="bad" style="left:2%">nedosáhne</b>'}<s style="left:${px(T)}%"></s></div></div>`; };
+  const lane = ([l, d, tip]) => { const cc = !d ? 'bad' : daysBetween(T, d) <= 0 ? 'ok' : daysBetween(T, d) <= 42 ? 'warn' : 'bad';
+    return `<div class="gl" title="${esc(tip)}"><span class="gll">${esc(l)}</span><div class="glt">${d ? `<i class="${cc}" style="width:${px(d)}%"></i><b class="${px(d) > 82 ? 'in' : ''}" style="left:${px(d)}%">${yr2(d)}</b>` : '<b style="left:2%">bez odhadu</b>'}<s style="left:${px(T)}%"></s></div></div>`; };
   const yrs = []; for (let y = +t.slice(0, 4) + 1; `${y}-01-01` < end; y++) yrs.push(`${y}-01-01`);
   const lanes = `<div class="glanes"><div class="glax"><span class="gll"></span><div class="glt"><em style="left:0">dnes</em>${yrs.map(y => `<em style="left:${px(y)}%">${y.slice(0, 4)}</em>`).join('')}<u style="left:${px(T)}%"><span>termín ${yr2(T)}</span></u></div></div>${sc.map(lane).join('')}</div>`;
   const act = [];
   if (!g.hasDate) act.push(`<label class="gdate">${ico('cal')} <span class="b">Termín cíle</span> <input type="date" min="${addDays(t, 1)}" onchange="A.setGoalDate(this.value)"><span class="muted">teď z plánu ${yr2(T)}</span></label>`);
-  if (g.hasDate && g.req != null && Math.abs(g.recRate - s.rate_pct) >= 0.05) act.push(`<button class="btn sm" onclick="A.applyAdvice(JSON.stringify({rate_pct:${g.recRate}}))">Nastavit tempo ${String(g.recRate).replace('.', ',')} %</button>`);
+  if (!g.needsLogs && g.adh != null && g.hasDate && g.req != null && Math.abs(g.recRate - s.rate_pct) >= 0.05) act.push(`<button class="btn sm" onclick="A.applyAdvice(JSON.stringify({rate_pct:${g.recRate}}))">Nastavit tempo ${String(g.recRate).replace('.', ',')} %</button>`);
   if (!(s.maint_weeks || []).some(m => m >= t)) act.push(`<button class="btn sm sec" onclick="A.planBreaks()">Naplánovat přestávky</button>`);
   act.push(`<button class="btn sm ghost" onclick="A.goalCheckSheet()">Podrobný rozbor ›</button>`);
   return `<div class="card ghero"><div class="gq"><span class="gn">1</span><h2>Stihne Robert cíl?</h2></div>
     <div class="gverd ${c}">${esc(verd)}</div><div class="mstrip">${cells.join('')}</div>${lanes}<div class="gact">${act.join('')}</div></div>`;
 }
 function whyCard(s) {
-  const g = goalCheck(), t = todayISO(), R = periodStats(addDays(t, -21), addDays(t, -1)), C = coachChecks(), E = g && g.energy;   // zápisy vždy za posledních 21 dní
-  let bal = '', verd = '', vc = 'none';
-  if (E) { const mx = Math.max(E.out, E.intake, E.limit) * 1.04, w = v => Math.max(1, v / mx * 100), okJ = E.over <= 150, okP = E.steps >= E.stepsPlan * 0.95;
-    vc = okJ ? 'ok' : 'bad';
-    verd = okJ ? 'Bilance sedí – Robert jí zhruba podle limitu. Pomalejší úbytek je voda nebo výkyv.' : `Potíž je jídlo${okP ? ', ne pohyb' : ''}: jí odhadem o ~${fmt0(E.over)} kcal denně víc, než má limit (${E.over > 700 ? 'jedno hlavní jídlo' : E.over > 350 ? 'svačina nebo dvě piva' : 'jedna sladkost'} navíc).`;
-    bal = `<div class="ebal" title="Výdej z kroků (${esc(E.src)}) a klidového výdeje. Jí = výdej − skutečný deficit z úbytku váhy. Průměr za dny trendu.">
-      <div class="eb"><span>Výdej</span><div><i class="out" style="width:${w(E.out)}%"></i></div><b>${fmt0(E.out)}</b></div>
+  const g = goalCheck(), t = todayISO(), R = g?.R || periodStats(addDays(t, -21), addDays(t, -1)), C = coachChecks(), E = g?.energy;
+  const needsLogs = !R.conf || R.conf < R.n * 0.5;
+  const verd = needsLogs ? goalLogsText(R) : `Podle zápisů byl Robert v limitu ${R.inLimit} z ${R.conf} potvrzených dnů.`;
+  let bal = '';
+  if (E) { const mx = Math.max(E.out, E.intake, E.limit) * 1.04, w = v => Math.max(1, v / mx * 100);
+    bal = `<div class="ebal" title="Model příjmu vychází z kroků (${esc(E.src)}) a trendu váhy. Jídelní zápisy se do něj nezapočítávají.">
+      <div class="eb"><span>Odhad výdeje</span><div><i class="out" style="width:${w(E.out)}%"></i></div><b>${fmt0(E.out)}</b></div>
       <div class="eb"><span>Limit jídla</span><div><i class="lim" style="width:${w(E.limit)}%"></i></div><b>${fmt0(E.limit)}</b></div>
-      <div class="eb"><span>Jí (odhad)</span><div><i class="${okJ ? 'ok' : 'in'}" style="width:${w(Math.min(E.intake, E.limit))}%"></i>${okJ ? '' : `<i class="over" style="width:${w(E.over)}%"></i>`}</div><b class="${okJ ? 'ok' : 'bad'}">${fmt0(E.intake)}${okJ ? '' : ` <small>+${fmt0(E.over)}</small>`}</b></div>
-      <div class="ebs">kcal denně · průměr posledních 3 týdnů</div></div>`; }
-  else verd = 'Bez kroků appka nespočítá, kolik Robert opravdu jí. Zadej průměr kroků z Apple Health nebo ať je zapisuje.';
+      <div class="eb"><span>Odhad příjmu</span><div><i class="in" style="width:${w(E.intake)}%"></i></div><b>${fmt0(E.intake)}</b></div>
+      <div class="ebs">kcal denně · model z kroků a trendu váhy</div></div>`; }
   const m = [];
   if (E) m.push(kpi('Kroky / den', Math.round(E.steps), Math.round(E.stepsPlan), { ic: 'feet', why: `Zdroj: ${E.src}. Plán = chůze + běžné kroky.` }));
   if (E && E.sit && E.sit.n) m.push(kpi('Situační jídla s odhadem', E.sit.n - E.sit.unk, E.sit.n, { ic: 'fork', cnt: true, why: 'Jídla „podle situace“ bez odhadu appka počítá jako cíl chodu – to, co nevidí.' }));
-  m.push(kpi('Potvrzené dny', R.conf, R.n, { ic: 'check', cnt: true }), kpi('Vážení', R.weigh, R.wDays, { ic: 'scale', cnt: true }), kpi('Kroky zapsané', R.stepsN, R.n, { ic: 'feet', cnt: true }));
+  m.push(kpi('Potvrzené dny', R.conf || 0, R.n || 0, { ic: 'check', cnt: true }), kpi('Vážení', R.weigh || 0, R.wDays || 0, { ic: 'scale', cnt: true }), kpi('Kroky zapsané', R.stepsN || 0, R.n || 0, { ic: 'feet', cnt: true }));
   return `<div class="card gwhy"><div class="gq"><span class="gn">2</span><h2>Kde je potíž?</h2>${E ? '' : `<button class="btn sm sec" style="margin-left:auto" onclick="A.stepsHistSheet()">Zadat kroky z Health</button>`}</div>
-    <div class="gverd ${vc}">${esc(verd)}</div>
+    <div class="gverd ${needsLogs ? 'warn' : 'none'}">${esc(verd)}</div>
     <div class="gwg ${bal ? '' : 'one'}">${bal}<div class="gwm">${m.join('')}</div></div>
     <div class="gchk"><span class="gchl">Kontrola 7 dní</span>${C.map(c => `<span class="chk2 ${c.c}" title="${esc(c.area + ': ' + c.txt)}">${ico(c.ic)}<b>${esc(c.area)}</b><span>${esc(c.txt)}</span></span>`).join('')}</div></div>`;
 }
@@ -448,10 +456,10 @@ VIEWS.nastaveni = function () {
     <div class="res"><div class="rk">Z toho vyjde</div><div class="rv">${s.maintain ? 'udržování' : `−${fmt2(want)} kg/týden`}</div><div class="rs">${s.maintain ? 'deficit nula – drží váhu' : `deficit ${fmt0(cw * s.rate_pct / 100 * KG_KCAL / 7)} kcal/den${goalD ? ` · cíl ${czDate(goalD)}` : ''}`}</div></div>
     ${frow('Cílová váha', 'cilVaha', numf(s, 'goal_weight', 'kg'))}
     <div class="small muted">BMI ${fmt1(s.goal_weight / Math.pow(s.height / 100, 2))} · zdravá váha podle appky ${fmt0(bmiW(s, 25))} kg (BMI 25)${s.goal_weight > bmiW(s, 25) + 2 ? ' – tvůj cíl je rozumná první etapa' : ''}</div>
-    ${s.maintain ? '' : (() => { const g = goalCheck(); const late = g && g.dTrend ? daysBetween(g.target, g.dTrend) : 0;
+    ${s.maintain ? '' : (() => { const g = goalCheck(); const late = g?.dCurAdh ? daysBetween(g.target, g.dCurAdh) : Infinity;
       const pb = (s.plan_bases || []).slice(-1)[0], pos = terminPosuny();
       return (pb || pos ? `<div class="small muted">${pb ? `Přeplánováno od ${czDateShort(pb.date)} (${fmt1(pb.weight)} kg).` : ''}${pos ? ` <b class="warn">Termín posunut ${pos}×.</b>` : ''}</div>` : '') + frow('Termín cíle', 'terminCile', `<input type="date" class="dinp" value="${s.goal_date || ''}" min="${addDays(todayISO(), 1)}" onchange="A.setGoalDate(this.value)">`, s.goal_date ? `plán bez termínu: ${goalD ? czDate(goalD) : '–'}` : 'nevyplněno = podle plánu')
-        + (g ? `<div class="alert ${!g.hasDate ? 'a2' : g.req == null ? 'a1' : g.adh >= 0.8 && late <= 28 ? 'a3' : 'a2'}"><div>${!g.hasDate ? `Robert plní plán na ${Math.round(g.adh * 100)} % → cíl ${g.dTrend ? czDate(g.dTrend) : 'v nedohlednu'}. Zadej termín a appka řekne, jaké tempo stačí.` : g.req == null ? `Termín ${czDate(g.target)} je nereálný ani při 1 %.` : `Termín ${czDate(g.target)} stačí tempo ${String(g.req).replace('.', ',')} % s přestávkami. Robert teď plní ${Math.round(g.adh * 100)} % → ${g.dTrend ? 'cíl ' + czDate(g.dTrend) : 'cíl v nedohlednu'}.`}</div><button class="btn sm" onclick="A.goalCheckSheet()">Rozbor cíle</button></div>` : ''); })()}
+        + (g ? `<div class="alert ${!g.hasDate ? 'a2' : g.req == null ? 'a1' : g.adh >= 0.8 && late <= 0 ? 'a3' : 'a2'}"><div>${!g.hasDate ? `Současný odhad: ${g.dCurAdh ? czDate(g.dCurAdh) : 'bez data'}. Zadej termín a appka řekne, jaké tempo stačí.` : g.req == null ? `Termín ${czDate(g.target)} je nereálný ani při 1 %.` : `Termín ${czDate(g.target)} stačí tempo ${String(g.req).replace('.', ',')} % s přestávkami. Odhad při současném plnění: ${g.dCurAdh ? czDate(g.dCurAdh) : 'bez data'}.`}</div><button class="btn sm" onclick="A.goalCheckSheet()">Rozbor cíle</button></div>` : ''); })()}
     ${s.maintain ? frow('Udržování', 'udrzovani', `<button class="btn sec sm" onclick="A.setMaintain(false)">Vypnout</button>`, 'cíl dosažen · deficit nula natrvalo')
       : frow('Tempo hubnutí', 'tempo', tempoCtl, `<span id="ratev">−${fmt2(cw * s.rate_pct / 100)} kg/týden</span>`)}
     ${frow('Cílový pas', 'cilPas', numf(s, 'goal_waist', 'cm'), `polovina výšky = ${Math.round(s.height / 2)} cm`)}
@@ -883,37 +891,37 @@ function drTable(dr, r) {
 
 /* ---------- Rozbor cíle: dosažitelnost a co změnit (6. 10. 2026) ---------- */
 A.goalCheckSheet = () => openSheet(() => {
-  const s = S(), g = goalCheck(); if (!g) return UI.sheetHtml('Rozbor cíle', '', '<p class="muted">Na rozbor je potřeba aspoň 5 vážení za poslední 3 týdny.</p>');
-  const T = g.target, dd = d => d ? `${czDate(d)}` : 'nedosáhne', vsT = d => { if (!d) return '<span class="bad">nedosáhne</span>'; const x = ymd(T, d); return daysBetween(T, d) <= 7 ? '<span class="ok">stihne</span>' : `<span class="${daysBetween(T, d) > 60 ? 'bad' : 'warn'}">+${x.short}</span>`; };
+  const s = S(), g = goalCheck(); if (!g) return UI.sheetHtml('Rozbor cíle', '', '<p class="muted">${esc(goalUnavailable(s))}</p>');
+  const T = g.target, dd = d => d ? `${czDate(d)}` : 'bez odhadu', vsT = d => { if (!d) return '<span class="bad">bez odhadu</span>'; const x = ymd(T, d); return daysBetween(T, d) <= 0 ? '<span class="ok">stihne</span>' : `<span class="${daysBetween(T, d) > 60 ? 'bad' : 'warn'}">+${x.short}</span>`; };
   const rp = v => String(v).replace('.', ',') + ' %';
   const sc = [
-    [`Teď nastaveno: ${rp(s.rate_pct)}, bez přestávek, plní 100 %`, g.dCur],
-    [`Teď nastaveno, plní jako poslední 3 týdny (${Math.round(g.adh * 100)} %)`, g.dCurAdh],
+    [`Teď nastaveno: ${rp(s.rate_pct)}, s naplánovanými přestávkami, plní 100 %`, g.dCur],
+    [`Teď nastaveno, plní jako poslední 3 týdny (${goalPercent(g)})`, g.dCurAdh],
     [`<b>${g.hasDate && g.req != null ? 'Doporučeno' : 'Bezpečné maximum'}: ${rp(g.recRate)} + přestávka po 8 týdnech, plní 100 %</b>`, g.dRec],
     [`${g.hasDate && g.req != null ? 'Doporučeno' : 'Maximum'}, plní 80 %`, g.dRec80],
     [`Trend posledních 3 týdnů beze změny`, g.dTrend]];
-  const blind = g.R.conf < g.R.n * 0.5;
+  const blind = g.needsLogs;
   const nej = simGoal(1, 1, true, g.w, todayISO());
   const verdict = !g.hasDate ? `<div class="alert col a2"><div><b>Termín cíle není zadaný</b> – níž se porovnává s datem z plánu (${czDate(T)}). Zadej termín, do kdy má Robert cíle dosáhnout: appka spočítá nejnižší tempo, které na něj stačí. Nejdřív to jde ${dd(nej)} (1 % s přestávkami, plnění 100 %).</div><input type="date" class="dinp" min="${addDays(todayISO(), 1)}" onchange="A.setGoalDate(this.value);UI.closeModal();A.goalCheckSheet()"></div>`
-    : g.req == null ? `<div class="alert col a1"><div><b>Termín ${czDate(T)} je nereálný.</b> Ani tempo 1 % (bezpečné maximum) s přestávkami ho nestihne. Nejdřív to jde ${dd(nej)} – posuň termín.</div><input type="date" class="dinp" value="${T}" min="${addDays(todayISO(), 1)}" onchange="A.setGoalDate(this.value);UI.closeModal();A.goalCheckSheet()"></div>`
-    : `<div class="alert ${g.adh >= 0.8 ? 'a3' : 'a2'}"><div><b>Cíl ${fmt1(s.goal_weight)} kg do ${czDate(T)} je dosažitelný</b> – stačí tempo ${rp(g.req)} s přestávkami (deficit ~${fmt0(g.w * g.req / 100 * KG_KCAL / 7)} kcal/den, limit nad spodní hranicí). ${g.adh < 0.8 ? `Problém není plán, ale plnění: posledních 3 týdnů Robert splnil ${Math.round(g.adh * 100)} % plánovaného úbytku.` : 'Robert plán plní.'}</div></div>`;
+    : g.req == null ? `<div class="alert col a1"><div><b>Termín ${czDate(T)} je nereálný.</b> Model s tempem 1 % a přestávkami ukazuje nejdřívější datum ${dd(nej)}.</div><input type="date" class="dinp" value="${T}" min="${addDays(todayISO(), 1)}" onchange="A.setGoalDate(this.value);UI.closeModal();A.goalCheckSheet()"></div>`
+    : `<div class="alert a2"><div>Při plnění na 100 % vychází v modelu cíl ${fmt1(s.goal_weight)} kg do ${czDate(T)} s tempem ${rp(g.req)} a přestávkami.</div></div>`;
   const steps = [];
-  if (blind || g.R.stepsN < g.R.n * 0.5) steps.push(`<li><b>Nejdřív zápisy – 14 dní bez výjimky.</b> Za 3 týdny ${g.R.conf} z ${g.R.n} dnů potvrzených a ${g.R.stepsN}× kroky. Bez toho appka nepozná, jestli chybějících ~${fmt0(g.gapKcal)} kcal denně je jídlo navíc, nebo málo pohybu – a každá změna plánu je naslepo. Domluv to s Robertem: večer potvrdit den a zapsat kroky.</li>`);
-  if (g.hasDate && g.req != null && Math.abs(g.recRate - s.rate_pct) >= 0.05) steps.push(`<li><b>Tempo ${rp(g.recRate)} místo ${rp(s.rate_pct)}.</b> ${g.recRate < s.rate_pct ? `Na termín stačí. Vyšší tempo = menší limit a víc hladu – když teď plní ${Math.round(g.adh * 100)} %, přitažení šroubů plnění spíš sníží.` : 'Současné tempo termín nestihne.'} <button class="btn sm" onclick="UI.closeModal();A.applyAdvice(JSON.stringify({rate_pct:${g.recRate}}))">Nastavit ${rp(g.recRate)}</button></li>`);
+  if (blind) steps.push(`<li><b>Nejdřív doplnit zápisy.</b> ${esc(goalLogsText(g.R))}</li>`);
+  if (!blind && g.adh != null && g.hasDate && g.req != null && Math.abs(g.recRate - s.rate_pct) >= 0.05) steps.push(`<li><b>Porovnej tempo ${rp(g.recRate)} se současnými ${rp(s.rate_pct)}.</b> Náhled ukáže dopad na denní limit. <button class="btn sm" onclick="UI.closeModal();A.applyAdvice(JSON.stringify({rate_pct:${g.recRate}}))">Zobrazit návrh</button></li>`);
   const mwFut = (s.maint_weeks || []).filter(m => m >= todayISO()).length;
   if (!mwFut) steps.push(`<li><b>Přestávka v deficitu po každých 8 týdnech.</b> Týden na nule sníží hlad a únavu a plán se dá vydržet do cíle. V simulaci už je započítaná. <button class="btn sm sec" onclick="UI.closeModal();A.planBreaks()">Naplánovat přestávky</button></li>`);
-  if (g.factorRisk > 0) steps.push(`<li><b>Výdej je odhad, kroky ho neověřily.</b> Faktor ${String(s.activity).replace('.', ',')} počítá s ~5 000 běžnými kroky denně. Kdyby Robert většinu dne seděl, limit je o ~${fmt0(g.factorRisk)} kcal vyšší, než má být – to samo vysvětlí ${Math.min(100, Math.round(g.factorRisk / Math.max(1, g.gapKcal) * 100))} % rozdílu. Až zapíše kroky, appka výdej spočítá z nich sama.</li>`);
-  steps.push(`<li><b>Za 2 týdny zkontroluj znovu.</b> S potvrzenými dny ukáže Průběh přesně, kde rozdíl vzniká (jídlo, chůze, kroky), a Co udělat nabídne konkrétní úpravu.</li>`);
+  if (g.factorRisk > 0) steps.push('<li><b>Výdej je odhad.</b> Doplň kroky a porovnej ho s dalšími zápisy.</li>');
+  steps.push('<li><b>Za 2 týdny zkontroluj znovu.</b> Porovnej vážení, potvrzené dny a záznamy pohybu.</li>');
   return UI.sheetHtml('Rozbor cíle', `cíl ${fmt1(s.goal_weight)} kg · termín ${czDate(T)}${s.goal_date ? '' : ' (podle plánu)'}`,
-    `<div class="stats3"><div><b class="${g.adh >= 0.8 ? 'ok' : 'bad'}">−${fmt2(g.tr.perWeek)}</b><span>kg/týden · trend 3 týdnů</span></div><div><b>−${fmt2(g.planWk)}</b><span>kg/týden · plán za ty dny</span></div><div><b class="${g.adh >= 0.8 ? 'ok' : 'bad'}">${Math.round(g.adh * 100)} %</b><span>plnění · chybí ~${fmt0(g.gapKcal)} kcal/den</span></div></div>
+    `<div class="stats3"><div><b class="${g.adh >= 0.8 ? 'ok' : 'bad'}">${g.tr.perWeek < 0 ? '+' : '−'}${fmt2(Math.abs(g.tr.perWeek))}</b><span>kg/týden · trend 3 týdnů</span></div><div><b>−${fmt2(g.planWk)}</b><span>kg/týden · plán za ty dny</span></div><div><b class="${g.adh >= 0.8 ? 'ok' : 'bad'}">${g.adh == null ? '–' : Math.round(g.adh * 100) + ' %'}</b><span>plnění podle trendu váhy</span></div></div>
     ${verdict}
-    ${g.energy ? (() => { const E = g.energy, okP = E.steps >= E.stepsPlan * 0.95, okJ = E.over <= 150;
+    ${g.energy ? (() => { const E = g.energy, okP = E.steps >= E.stepsPlan * 0.95;
       return `<h3>Kde je potíž</h3><div class="list">
         <div class="li static"><span class="em">${ico('walk')}</span><div class="tx"><b>Pohyb: ${fmt0(E.steps)} kroků denně</b><span>plán ${fmt0(E.stepsPlan)} (chůze + běžné kroky) · zdroj ${esc(E.src)} · výdej ~${fmt0(E.out)} kcal</span></div><span class="val ${okP ? 'ok' : 'bad'}">${okP ? '✓' : Math.round(E.steps / E.stepsPlan * 100) + ' %'}</span></div>
-        <div class="li static"><span class="em">${ico('fork')}</span><div class="tx"><b>Jídlo: ~${fmt0(E.intake)} kcal denně</b><span>limit ${fmt0(E.limit)} · odhad = výdej ${fmt0(E.out)} − skutečný deficit ${fmt0(E.realDef)} (úbytek ${fmt2(g.tr.perWeek)} kg/týden)</span></div><span class="val ${okJ ? 'ok' : 'bad'}">${okJ ? '✓' : '+' + fmt0(E.over)}</span></div>
-        ${E.sit && E.sit.n ? `<div class="li static"><span class="em">${ico('cal')}</span><div class="tx"><b>Jídla „podle situace“: ${E.sit.sit} z ${E.sit.n}</b><span>${E.sit.unk ? `${E.sit.unk} bez odhadu – appka za ně počítá cíl chodu; při jídle venku (+50 %) ~${fmt0(E.sit.targetKcal * 0.5 / Math.max(1, daysBetween(g.R.from, g.R.to)))} kcal/den, které nejsou vidět` : 'všechna odhadnutá nebo zapsaná'}</span></div><span class="val ${E.sit.unk / Math.max(1, E.sit.n) >= 0.15 ? 'bad' : 'ok'}">${Math.round(E.sit.sit / Math.max(1, E.sit.n) * 100)} %</span></div>` : ''}
+        <div class="li static"><span class="em">${ico('fork')}</span><div class="tx"><b>Odhad příjmu: ~${fmt0(E.intake)} kcal denně</b><span>limit ${fmt0(E.limit)} kcal · model z kroků a trendu váhy</span></div></div>
+        ${E.sit && E.sit.n ? `<div class="li static"><span class="em">${ico('cal')}</span><div class="tx"><b>Jídla „podle situace“: ${E.sit.sit} z ${E.sit.n}</b><span>${E.sit.unk ? `${E.sit.unk} bez odhadu · appka za ně počítá cíl chodu` : 'všechna odhadnutá nebo zapsaná'}</span></div><span class="val ${E.sit.unk / Math.max(1, E.sit.n) >= 0.15 ? 'bad' : 'ok'}">${Math.round(E.sit.sit / Math.max(1, E.sit.n) * 100)} %</span></div>` : ''}
         </div>
-        <div class="alert ${okJ ? 'a3' : 'a1'}"><div>${okJ ? 'Bilance sedí – příjem odpovídá limitu. Rozdíl v úbytku je voda nebo výkyv, počkej týden.' : `<b>Potíž je jídlo, ne pohyb.</b> Robert se hýbe ${okP ? 'dokonce víc, než má' : 'méně, než má, ale to vysvětlí jen část'} – a přesto mu chybí ~${fmt0(g.gapKcal)} kcal deficitu. Odhadem jí o ~${fmt0(E.over)} kcal denně víc, než má limit (to je zhruba ${E.over > 700 ? 'jedno hlavní jídlo' : E.over > 350 ? 'svačina nebo dvě piva' : 'jedna sladkost'} navíc každý den). Nižší tempo ani víc chůze to nevyřeší – je potřeba vidět, co jí: potvrzené dny ukážou, který chod nebo cheat to je.`}</div></div>`; })() : ''}
+        <div class="alert a2"><div>Příjem je modelový odhad. Příčinu rozdílu ověř podle záznamů jídel a pohybu.</div></div>`; })() : ''}
     <h3>Kdy dosáhne cíle</h3><div class="tbl"><table class="small"><tr><th>Varianta</th><th class="n">Cíl</th><th class="n">Proti termínu</th></tr>${sc.map(([l, d]) => `<tr><td>${l}</td><td class="n">${dd(d)}</td><td class="n">${vsT(d)}</td></tr>`).join('')}</table></div>
     <h3>Co změnit a proč</h3><ol class="gcl">${steps.join('')}</ol>
     <p class="hint">Simulace týden po týdnu od dnešního průměru ${fmt1(g.w)} kg: deficit = tempo × váha, nejvýš do spodní hranice jídla (85 % klidového výdeje); přestávka = týden na nule. Plnění = skutečný úbytek ÷ plánovaný za stejné dny.</p>`);
@@ -945,11 +953,10 @@ A.stepsHistDel = (f, to) => UI.confirm(`Smazat průměr kroků ${czDateShort(f)}
 /* ---------- Přeplánovat (7. 10. 2026): termín drží, posun jen jako poslední možnost ---------- */
 A.replanSheet = () => openSheet(() => {
   const s = S(), r = replanCheck(), t = todayISO(), rp = v => String(v).replace('.', ',') + ' %';
-  if (!r) return UI.sheetHtml('Přeplánovat', '', '<p class="muted">Robert plní plán (posledních 4 týdnů aspoň na 70 %) – není co přeplánovat.</p>');
+  if (!r) return UI.sheetHtml('Přeplánovat', '', '<p class="muted">Přehled zatím nemá podklad pro nový plán.</p>');
+  if (r.sit === 1) return UI.sheetHtml('Podklady pro přeplánování', '', `<p>${esc(goalLogsText({ conf: r.conf, n: r.len }))}</p>`);
   const why = diagnoza().list.filter(x => !['preplan', 'cilcheck'].includes(x.key)).slice(0, 3);
-  const pricina = r.sit === 1
-    ? `<li><b>Zápisy – 14 dní bez výjimky.</b> Za 4 týdny ${r.conf} z ${r.len} dnů potvrzených. Bez nich nejde poznat, jestli brzdí jídlo, nebo výdej, a každá změna plánu je naslepo.</li>`
-    : r.sit === 2 ? `<li><b>Výdej podle skutečnosti.</b> Robert zapisuje a drží limit (Ø příjem ${fmt0(r.intake)} kcal, limit ${fmt0(r.limit)}), a přesto hubne ${fmt2(r.tr.perWeek)} kg/týden. Z příjmu a úbytku vychází skutečný výdej ~${fmt0(r.realOut)} kcal, vzorec počítá ${fmt0(r.model)}. Tělo pálí o ~${fmt0(-r.corr)} kcal méně – o tolik snížím limit, termín zůstane. <button class="btn sm" onclick="UI.closeModal();A.applyOutAdj(${r.corr})">Opravit výdej o ${r.corr > 0 ? '+' : ''}${fmt0(r.corr)} kcal</button></li>`
+  const pricina = r.sit === 2 ? `<li><b>Odhad výdeje.</b> Z potvrzených dnů a vývoje váhy vychází přibližně ${fmt0(r.realOut)} kcal denně proti ${fmt0(r.model)} kcal podle plánu. Před změnou ověř zápisy jídel a pohybu. <button class="btn sm" onclick="UI.closeModal();A.applyOutAdj(${r.corr})">Náhled korekce o ${r.corr > 0 ? '+' : ''}${fmt0(r.corr)} kcal</button></li>`
     : `<li><b>Limit nedrží: ~${fmt0(r.intake - r.limit)} kcal denně navíc.</b> To je příčina, plán za ni nemůže. ${why.length ? 'Co to dělá:' : ''}<ul>${why.map(x => `<li>${esc(x.title)}${x.apply ? ` <button class="btn sm sec" onclick="UI.closeModal();${x.apply}">${esc(x.label)}</button>` : x.go ? ` <button class="btn sm ghost" onclick="UI.closeModal();${x.go}">${esc(x.label || 'Otevřít')}</button>` : ''}</li>`).join('')}</ul></li>`;
   const plan = r.req != null
     ? `<li><b>Plán od dneška, termín ${czDate(r.termin)} drží.</b> Plánová křivka začne od dnešního průměru ${fmt1(r.w)} kg (staré „pozadu“ se nepřenáší) a tempo ${rp(r.req)} ${r.brk ? 's přestávkou po 8 týdnech' : '<b>bez přestávek</b> (náročnější – s přestávkami by termín nestihl)'} ztrátu dožene. Limit ${fmt0(r.limitNow)} → <b>${fmt0(r.limitReq)} kcal</b>${r.req > s.rate_pct ? ' – deficit se zvětší, proto napřed oprav příčinu, jinak to Robert nevydrží' : ''}. <button class="btn sm" onclick="A.replanApply(${r.req})">Přeplánovat od dneška</button></li>`
@@ -989,10 +996,10 @@ function healthPhases(s) {
   const zdr = bmiW(s, 25); P.push([zdr, 'zdravá váha', 'BMI 25 – dlouhodobý směr']);
   const rows = calcMeasurements(s, Meas()), pp = planPath(), tr = trend21(), cur = currentWeight(), t = todayISO();
   // „jako teď“ stejným výpočtem jako Stihne Robert cíl? – simulace s plněním posledních 3 týdnů (18. 10. 2026)
-  const g = goalCheck(), adh = g ? Math.min(1, g.adh) : null;
+  const g = goalCheck();
   return P.filter(p => p[0] < st).sort((a, b) => b[0] - a[0]).filter((p, i, a) => !i || Math.abs(a[i - 1][0] - p[0]) > 1.5 || p[1] === 'cíl trenéra')
     .map(([w, l, why]) => { const hit = rows.find(r => r.avg <= w); const pi = pp.findIndex(x => x <= w + 0.001);
-      return { w, l, why, hit: hit ? hit.date : null, plan: pi >= 0 ? addDays(s.start_date, pi) : null, trend: hit ? null : adh != null ? (adh > 0.05 ? simGoal(s.rate_pct, adh, false, cur, t, w) : null) : tr && tr.perWeek > 0.05 ? addDays(t, Math.round((cur - w) / tr.perWeek * 7)) : null, goal: l === 'cíl trenéra', health: l === 'zdravá váha' }; });
+      return { w, l, why, hit: hit ? hit.date : null, plan: pi >= 0 ? addDays(s.start_date, pi) : null, trend: hit ? null : g ? (g.adh == null ? null : simGoal(s.rate_pct, g.adh, 'scheduled', g.w, t, w)) : tr && tr.perWeek > 0.05 ? addDays(t, Math.round((cur - w) / tr.perWeek * 7)) : null, goal: l === 'cíl trenéra', health: l === 'zdravá váha' }; });
 }
 function phasesCard(s) {
   /* Fáze cesty (18. 10. 2026, grafika místo tabulky): osa mezicílů od startu k cíli. U každého
@@ -1009,7 +1016,7 @@ function phasesCard(s) {
     <div class="phx"><div class="phtr"><i style="width:${fill}%"></i></div><div class="phns" style="grid-template-columns:repeat(${L.length},1fr)">
     ${L.map(p => `<div class="phn ${p === nxt ? 'next' : ''} ${p.hit ? 'hit' : ''}" title="${esc(p.l + ' – ' + p.why)}"><span class="pdot">${p.hit ? ico('check') : ''}</span><b>${fmt0(p.w)}<small> kg</small></b><span class="phl">${esc(p.l)}</span>
       ${p.hit ? `<span class="pl ok">${czDateShort(p.hit)}</span>` : `<span class="phd">${p.plan ? yr(p.plan) : 'po cíli'}</span>${tag(p)}`}</div>`).join('')}</div></div>
-    <div class="phleg"><span>datum = podle plánu</span><span>štítek = zpoždění, když bude plnit jako teď${(() => { const g = goalCheck(); return g ? ` (${Math.round(Math.min(1, g.adh) * 100)} %)` : ''; })()}</span></div>`;
+    <div class="phleg"><span>datum = podle plánu</span><span>štítek = zpoždění, když bude plnit jako teď${(() => { const g = goalCheck(); return g ? ` (${goalPercent(g)})` : ''; })()}</span></div>`;
 }
 /* Cesta k cíli po měsících: bloky deficitu, přestávky, fáze a termín; přestávky radí appka */
 function pathCard(s) {
@@ -1180,8 +1187,11 @@ function coachChecks() {
   { const h = stepsHistFor(t); add(R.stepsAvg != null ? (R.stepsAvg >= stepsTarget(s) * 0.9 ? 'ok' : 'warn') : h ? 'ok' : 'warn', 'feet', 'Kroky', R.stepsAvg != null ? `Ø ${fmt0(R.stepsAvg)} běžných` : h ? `Health Ø ${fmt0(h.avg)}` : 'nezapsané'); }
   add(!R.trPlan ? 'warn' : R.trDone >= R.trPlan * 0.8 ? 'ok' : R.trDone ? 'warn' : 'bad', 'dumbbell', 'Trénink', R.trPlan ? `${R.trDone} z ${R.trPlan}` : 'žádný v plánu');
   { let n = 0; for (let k = 0; k < 3; k++) { const d = addDays(t, k); n += (getWeek(mondayOf(d)).plan[dayIndex(d)] || []).filter(Boolean).length; } add(n >= 12 ? 'ok' : n >= 6 ? 'warn' : 'bad', 'cal', 'Plán jídel', `${n} z 15 na 3 dny`); }
-  { const g = goalCheck(); if (g) { add(g.adh >= 0.8 ? 'ok' : g.adh >= 0.6 ? 'warn' : 'bad', 'trend', 'Tempo', `${Math.round(g.adh * 100)} % plánu (−${fmt2(g.tr.perWeek)} kg/t)`);
-    const late = g.dTrend ? daysBetween(g.target, g.dTrend) : 999; add(late <= 14 ? 'ok' : late <= 60 ? 'warn' : 'bad', 'target', 'Termín', g.dTrend ? (late <= 14 ? `stihne ${czDateShort(g.target)}` : `trend ${czDateShort(g.dTrend)}${String(parseISO(g.dTrend).getFullYear()).slice(2)}`) : 'nejde odhadnout'); } }
+  { const g = goalCheck(); if (g) {
+    add(g.adh == null ? 'warn' : g.adh >= 0.8 ? 'ok' : g.adh >= 0.6 ? 'warn' : 'bad', 'trend', 'Tempo', goalPercent(g));
+    const late = g.dCurAdh ? daysBetween(g.target, g.dCurAdh) : Infinity;
+    add(late <= 0 ? 'ok' : late <= 42 ? 'warn' : 'bad', 'target', 'Termín', g.dCurAdh ? `odhad ${yr2(g.dCurAdh)}` : 'bez odhadu');
+  } }
   { const pc = pocitSouhrn(from, to); add(pc === 'v pořádku' ? 'ok' : pc === 'nevyplnil' ? 'warn' : 'warn', 'moon', 'Pocit', pc); }
   { const n = trAdvice(Array.from({ length: 14 }, (_, i) => addDays(t, i))).length; add(n ? 'warn' : 'ok', 'clip', 'Plán tréninku', n ? `${n} ${sklon(n, 'návrh', 'návrhy', 'návrhů')}` : 'vyvážený'); }
   { const sit = sitStats(from, to); if (sit.n) add(sit.unk / sit.n < 0.15 ? 'ok' : 'warn', 'fork', 'Jídla podle situace', `${sit.unk} bez odhadu`); }

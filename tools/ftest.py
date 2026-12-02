@@ -192,6 +192,71 @@ with sync_playwright() as p:
     if _s[2]!=1.5: errs.append('situace: odhad vydatné ≠ 1,5× cíle')
     if not _g[0] or _g[2] is not True: errs.append('cíl: goalCheck/simGoal nefunguje')
     z.close()
+    # Přehled: stará vážení, shoda plnění s datem cíle a nejistota při chybějících dnech.
+    gpage=b.new_page(viewport={'width':1440,'height':900})
+    gpage.on('pageerror', lambda e: errs.append('přehled cíle: '+str(e)))
+    gpage.goto(URL)
+    gpage.evaluate("""() => {
+      localLogin('client');
+      const t = todayISO();
+      for (let k=0; k<10; k++) saveMeas({date:addDays(t,-90+k), weight:135-k*0.1});
+      localLogin('coach');
+    }""")
+    if gpage.evaluate('goalCheck() !== null || replanCheck() !== null'):
+        errs.append('přehled cíle: používá stará vážení')
+    if '5 vážení' not in gpage.locator('.ghero .gverd').inner_text():
+        errs.append('přehled cíle: chybí vysvětlení nedostatku dat')
+    goal_cases=gpage.evaluate("""() => {
+      localLogin('client');
+      const t = todayISO();
+      for (let k=1; k<=21; k++) {
+        const dt = addDays(t,-k);
+        saveMeas({date:dt,weight:128+k*0.06});
+        if (k<=4) { const d = getDay(dt); d.reviewed=true; saveDay(d); }
+      }
+      let s=S();
+      s.steps_hist=[{from:addDays(t,-24), to:addDays(t,-1), avg:18000, walk:'plan'}];
+      saveSettings(s);
+      const before=goalCheck();
+      s=S();
+      s.maint_weeks=[mondayOf(addDays(t,7)),mondayOf(addDays(t,14))];
+      saveSettings(s);
+      const withBreak=goalCheck();
+      s=S();
+      s.goal_date=withBreak.dCurAdh;
+      saveSettings(s);
+      localLogin('coach');
+      const atTerm=document.querySelector('.ghero .gverd').textContent;
+      s=S();
+      s.goal_date=addDays(withBreak.dCurAdh,-1);
+      saveSettings(s);
+      render();
+      const late=document.querySelector('.ghero .gverd').textContent;
+      const goalLate=goalCheck();
+      const why=document.querySelector('.gwhy .gverd').textContent;
+      const model=document.querySelector('.gwhy .ebal')?.textContent || '';
+      A.goalCheckSheet();
+      const detail=document.querySelector('.modal').textContent;
+      UI.closeModal();
+      const phase=healthPhases(S()).find(p=>p.goal);
+      s=S();
+      const projection=simGoal(s.rate_pct,goalLate.adh,'scheduled',goalLate.w,t);
+      const termStatus=coachChecks().find(c=>c.area==='Termín');
+      s.goal_weight=130;
+      saveSettings(s);
+      render();
+      return {
+        onTime:atTerm.includes('včas'),
+        late:late.includes('po termínu') && daysBetween(goalLate.target,goalLate.dCurAdh)===1 && termStatus.c==='warn',
+        sameForecast:phase?.trend===goalLate.dCurAdh && goalLate.dCurAdh===projection,
+        breaks:withBreak.dCur>before.dCur && withBreak.dCurAdh>before.dCurAdh,
+        sparse:why.includes('4 z 21') && model.includes('Odhad příjmu') && detail.includes('Nejdřív doplnit zápisy') && !detail.includes('Potíž je jídlo'),
+        achieved:document.querySelector('.ghero .gverd').textContent.includes('Cíl dosažený'),
+      };
+    }""")
+    print('stavy Přehledu cíle:', goal_cases)
+    errs.extend('přehled cíle: '+key for key,passed in goal_cases.items() if not passed)
+    gpage.close()
     # šablona „každé X“ platí od upravovaného dne, minulé dny a nastavení zpětně nemění (6. 10. 2026)
     y=b.new_page(); y.on('pageerror', lambda e: errs.append('retro: '+str(e))); y.goto(URL); y.wait_for_timeout(200)
     y.evaluate("localStorage.clear()"); y.goto(URL); y.wait_for_timeout(200); y.evaluate("localLogin('coach');render()")
