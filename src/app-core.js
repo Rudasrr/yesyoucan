@@ -108,6 +108,18 @@ const UI = {
   },
   modal(html, opts) {
     const m = document.createElement('div'); m.className = 'modal' + (opts && opts.center ? ' center' : ''); m.innerHTML = `<div class="box">${paceFix(html)}</div>`;
+    const box = m.firstElementChild, opener = document.activeElement;
+    box.tabIndex = -1;
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-label', box.querySelector('h2')?.firstChild?.textContent || 'Detail');
+    m._opener = opener;
+    m.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && m === [...document.querySelectorAll('.modal')].pop()) {
+        e.preventDefault();
+        UI.tryClose(m);
+      }
+    });
     if (opts && opts.guardEdits) {   // editor: nezavírat rozdělanou práci bez zeptání
       const dirty = () => { m._dirty = true; };
       m.addEventListener('input', dirty); m.addEventListener('change', dirty);
@@ -115,6 +127,7 @@ const UI = {
     }
     m.addEventListener('click', e => { if (e.target === m) UI.tryClose(m); });
     document.body.appendChild(m);
+    box.focus({ preventScroll: true });
     m.querySelectorAll('input[type=number]:not([inputmode])').forEach(i => i.setAttribute('inputmode', 'decimal'));
     document.body.classList.add('has-modal');
     return m;
@@ -137,6 +150,7 @@ const UI = {
     if (m._guard && m._guard()) { m._guard = null; UI.confirm('Zavřít bez uložení? Rozdělané změny se ztratí.', () => m.remove(), 'Zavřít a zahodit'); return; }
     if (m._onclose) m._onclose();
     m.remove();
+    if (m._opener?.isConnected) m._opener.focus({ preventScroll: true });
   },
   closeModal() { window._redraw = null; const all = document.querySelectorAll('.modal'); UI.tryClose(all[all.length - 1]); },
   confirm(text, onYes, yesLabel, safe) { const m = this.modal(`<p style="font-size:16px;font-weight:600">${esc(text)}</p><div class="row"><button class="btn ${safe ? '' : 'danger'}" id="cy">${esc(yesLabel || 'Ano')}</button><button class="btn sec" onclick="UI.closeModal()">Zpět</button></div>`, { center: 1 }); m.querySelector('#cy').onclick = () => { m.remove(); if (!document.querySelector('.modal')) document.body.classList.remove('has-modal'); onYes(); }; },
@@ -372,10 +386,10 @@ document.addEventListener('DOMContentLoaded', boot);
 const TOUR = {
   coach: [
     { t: 'Appka je Robertův trenér', x: 'Každý den hlídá, co Robert dělá, a připraví ti, co udělat a co mu říct. Ty jen rozhodneš a tlumočíš. Tvoje rutina: denně 2 minuty, v pondělí 5 minut.' },
-    { v: 'klient', sel: '.ghero', t: '1 · Stihne Robert cíl?', x: 'Začni tady. Kdy cíle dosáhne podle trendu, proti termínu – a varianty: jako teď, když splní plán, s doporučeným tempem.' },
-    { v: 'klient', sel: '.gwhy', t: '2 · Kde je potíž?', x: 'Bilance: kolik vydá, jaký má limit a kolik podle úbytku opravdu jí. Pod tím pohyb, zápisy a kontrola posledních 7 dní.' },
-    { v: 'klient', sel: '.gdo', t: '3 · Co udělat?', x: 'Nejvýš tři kroky. Tlačítko ukáže náhled změny, teprve pak ji potvrdíš (jde vrátit v Historii změn). „Domluvím to“ = řekneš Robertovi.' },
-    { v: 'klient', sel: '.gtell', t: 'Řekni Robertovi', x: 'Appka složí zprávu: pochvala, co jsi upravil, na co se zaměřit. Zkopíruješ ji a pošleš sám. Jednou týdně projdi týden krok za krokem.' },
+    { v: 'klient', sel: '.ghero', t: 'Stihne Robert cíl?', x: 'Porovnej odhad podle aktuálních vážení s termínem a se scénářem, kdy Robert splní plán.' },
+    { v: 'klient', sel: '.gdo', t: 'Co udělat?', x: 'Nahoře je jeden doporučený krok. Další najdeš v signálech nebo v průvodci týdnem.' },
+    { v: 'klient', sel: '.gwhy', t: 'Kde je potíž?', x: 'Zkontroluj potvrzené dny, pohyb a vážení. Odhad příjmu vychází z kroků a trendu váhy.' },
+    { v: 'klient', sel: '.coach-message', t: 'Zpráva pro Roberta', x: 'Připravenou zprávu můžeš upravit, zkopírovat a poslat Robertovi.' },
     { v: 'klient', sel: '.tstrip', t: 'Robert dnes', x: 'Co má dnes hotové a co ho čeká. Klik otevře celý den.' },
     { v: 'klient', sel: '.drill', t: 'Průběh', x: 'Celá cesta po měsících až k cíli. Klik na měsíc, týden nebo den jde hlouběji. Barva čáry: zelená podle plánu, oranžová pozadu, červená hodně pozadu.' },
     { v: 'nastaveni', sel: '.pblk', t: 'Plán: cíl a termín', x: 'Cílová váha, termín a tempo. Appka hlídá, jestli Robert termín stihne – když ne, nabídne přeplánování tak, aby termín držel.' },

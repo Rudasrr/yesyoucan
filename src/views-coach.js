@@ -13,17 +13,19 @@ function ymd(a, b) { let A_ = parseISO(a), B_ = parseISO(b), sign = 1; if (B_ < 
   const short = [y && `${y} r`, m && `${m} m`, d && `${d} d`].filter(Boolean).join(' ') || '0 d';
   return { sign, text: parts.join(' ') || '0 dní', short }; }
 VIEWS.klient = function () {
-  const s = S(), ov = calcOverview(s, Meas()); const uid = Store.ownerId(); const t = todayISO();
+  const s = S(), uid = Store.ownerId(), t = todayISO();
   const name = (Store.clients.find(x => x.id === uid) || {}).display_name || 'Robert';
   const now = diagnoza(); App._diag = now.list; const lvl = now.lvl;
   const chip = { 1: `<span class="chip2 bad">${ico('alert')} Potřebuje pozornost</span>`, 2: `<span class="chip2 warn">Pohlídat</span>`, 3: `<span class="chip2 ok">${ico('check')} Jde podle plánu</span>` }[lvl];
-  const ch = sinceLast(); const tyden = Math.floor(daysBetween(s.start_date, t) / 7) + 1;
+  const tyden = Math.floor(daysBetween(s.start_date, t) / 7) + 1;
   return `<div class="ph"><div class="pt"><h1>${esc(name)}</h1><span class="sub">${DAY_NAMES[dayIndex(t)].toLowerCase()} ${czDate(t)} · týden ${tyden}</span></div>
       <div class="act">${chip}</div></div>
     ${todayStrip(s)}
-    ${goalHero(s)}
+    <div class="coach-overview">
+      ${goalHero(s)}
+      ${doCard()}
+    </div>
     ${whyCard(s)}
-    ${doCard(s)}
     ${drillCard()}
     <div class="card stack s8">${phasesCard(s)}</div><div class="card stack s8 circw"><div class="chd"><h2>Obvody</h2><span class="muted small">poslední · změna od prvního měření${hq('obvody')}</span></div>${circRows(s, true)}</div>`;
 };
@@ -43,7 +45,7 @@ function goalUnavailable(s) {
 function goalHero(s) {
   const g = goalCheck(), t = todayISO();
   if (!g) { const R = periodStats(addDays(t, -21), addDays(t, -1));
-    return `<div class="card ghero"><div class="gq"><span class="gn">1</span><h2>Stihne Robert cíl?</h2></div>
+    return `<div class="card ghero"><div class="gq"><h2>Stihne Robert cíl?</h2></div>
       <div class="gverd none">${esc(goalUnavailable(s))}</div>
       ${R.empty ? '' : `<div class="mstrip">${kpi('Vážení · 3 týdny', R.weigh, R.wDays, { ic: 'scale', big: true, cnt: true })}</div>`}</div>`; }
   const T = g.target, dNow = g.dCurAdh, late = dNow ? daysBetween(T, dNow) : Infinity;
@@ -60,18 +62,17 @@ function goalHero(s) {
     kpi('Potvrzené dny · 3 t', g.R.conf, g.R.n, { ic: 'check', big: true, cnt: true, why: 'Bez potvrzených dnů appka neví, co Robert jedl.' })];
   // varianty: kdy dosáhne cíle – osa od dneška, svislá čára = termín
   const sc = [[`Jako teď · ${goalPercent(g)}`, g.dCurAdh, 'současné plnění a naplánované přestávky'], ['Splní plán na 100 %', g.dCur, 'současné tempo a naplánované přestávky'],
-    [`${g.hasDate && g.req != null ? 'Doporučeno' : 'Bezpečné maximum'} ${String(g.recRate).replace('.', ',')} %`, g.dRec, 's přestávkou po 8 týdnech, plnění 100 %']];
+    [`${g.hasDate && g.req != null && !g.needsLogs ? 'Doporučeno' : 'Scénář'} ${String(g.recRate).replace('.', ',')} %`, g.dRec, 's přestávkou po 8 týdnech, plnění 100 %']];
   const ds = sc.map(x => x[1]).filter(Boolean).concat(T), end = addDays(ds.sort().pop(), 21), span = Math.max(30, daysBetween(t, end)), px = d => Math.max(2, Math.min(100, daysBetween(t, d) / span * 100));
   const lane = ([l, d, tip]) => { const cc = !d ? 'bad' : daysBetween(T, d) <= 0 ? 'ok' : daysBetween(T, d) <= 42 ? 'warn' : 'bad';
-    return `<div class="gl" title="${esc(tip)}"><span class="gll">${esc(l)}</span><div class="glt">${d ? `<i class="${cc}" style="width:${px(d)}%"></i><b class="${px(d) > 82 ? 'in' : ''}" style="left:${px(d)}%">${yr2(d)}</b>` : '<b style="left:2%">bez odhadu</b>'}<s style="left:${px(T)}%"></s></div></div>`; };
-  const yrs = []; for (let y = +t.slice(0, 4) + 1; `${y}-01-01` < end; y++) yrs.push(`${y}-01-01`);
-  const lanes = `<div class="glanes"><div class="glax"><span class="gll"></span><div class="glt"><em style="left:0">dnes</em>${yrs.map(y => `<em style="left:${px(y)}%">${y.slice(0, 4)}</em>`).join('')}<u style="left:${px(T)}%"><span>termín ${yr2(T)}</span></u></div></div>${sc.map(lane).join('')}</div>`;
+    return `<div class="gl" title="${esc(tip)}"><span class="gll">${esc(l)}</span><div class="glt">${d ? `<i class="${cc}" style="width:${px(d)}%"></i><b class="${px(d) > 82 ? 'in' : ''}" style="--goal-pos:${px(d)}%">${yr2(d)}</b>` : '<b style="left:2%">bez odhadu</b>'}<s style="left:${px(T)}%"></s></div></div>`; };
+  const lanes = `<div class="glanes"><div class="goal-legend"><span>Odhad od dneška</span><span class="goal-marker">Termín ${yr2(T)}</span></div>${sc.map(lane).join('')}</div>`;
   const act = [];
   if (!g.hasDate) act.push(`<label class="gdate">${ico('cal')} <span class="b">Termín cíle</span> <input type="date" min="${addDays(t, 1)}" onchange="A.setGoalDate(this.value)"><span class="muted">teď z plánu ${yr2(T)}</span></label>`);
   if (!g.needsLogs && g.adh != null && g.hasDate && g.req != null && Math.abs(g.recRate - s.rate_pct) >= 0.05) act.push(`<button class="btn sm" onclick="A.applyAdvice(JSON.stringify({rate_pct:${g.recRate}}))">Nastavit tempo ${String(g.recRate).replace('.', ',')} %</button>`);
   if (!(s.maint_weeks || []).some(m => m >= t)) act.push(`<button class="btn sm sec" onclick="A.planBreaks()">Naplánovat přestávky</button>`);
   act.push(`<button class="btn sm ghost" onclick="A.goalCheckSheet()">Podrobný rozbor ›</button>`);
-  return `<div class="card ghero"><div class="gq"><span class="gn">1</span><h2>Stihne Robert cíl?</h2></div>
+  return `<div class="card ghero"><div class="gq"><h2>Stihne Robert cíl?</h2></div>
     <div class="gverd ${c}">${esc(verd)}</div><div class="mstrip">${cells.join('')}</div>${lanes}<div class="gact">${act.join('')}</div></div>`;
 }
 function whyCard(s) {
@@ -89,20 +90,26 @@ function whyCard(s) {
   if (E) m.push(kpi('Kroky / den', Math.round(E.steps), Math.round(E.stepsPlan), { ic: 'feet', why: `Zdroj: ${E.src}. Plán = chůze + běžné kroky.` }));
   if (E && E.sit && E.sit.n) m.push(kpi('Situační jídla s odhadem', E.sit.n - E.sit.unk, E.sit.n, { ic: 'fork', cnt: true, why: 'Jídla „podle situace“ bez odhadu appka počítá jako cíl chodu – to, co nevidí.' }));
   m.push(kpi('Potvrzené dny', R.conf || 0, R.n || 0, { ic: 'check', cnt: true }), kpi('Vážení', R.weigh || 0, R.wDays || 0, { ic: 'scale', cnt: true }), kpi('Kroky zapsané', R.stepsN || 0, R.n || 0, { ic: 'feet', cnt: true }));
-  return `<div class="card gwhy"><div class="gq"><span class="gn">2</span><h2>Kde je potíž?</h2>${E ? '' : `<button class="btn sm sec" style="margin-left:auto" onclick="A.stepsHistSheet()">Zadat kroky z Health</button>`}</div>
+  return `<div class="card gwhy"><div class="gq"><h2>Kde je potíž?</h2>${E ? '' : `<button class="btn sm sec" style="margin-left:auto" onclick="A.stepsHistSheet()">Zadat kroky z Health</button>`}</div>
     <div class="gverd ${needsLogs ? 'warn' : 'none'}">${esc(verd)}</div>
     <div class="gwg ${bal ? '' : 'one'}">${bal}<div class="gwm">${m.join('')}</div></div>
     <div class="gchk"><span class="gchl">Kontrola 7 dní</span>${C.map(c => `<span class="chk2 ${c.c}" title="${esc(c.area + ': ' + c.txt)}">${ico(c.ic)}<b>${esc(c.area)}</b><span>${esc(c.txt)}</span></span>`).join('')}</div></div>`;
 }
-function doCard(s) {
-  const t = todayISO(), g = guideWeek(), done = LS.get('dec:' + g.from, {}); App._grecs = guideRecs(); const recs = App._grecs.filter(r => !done[r.key]).slice(0, 3);
-  const F = feedbackPoints(addDays(t, -7), addDays(t, -1)); const nAll = (App._diag || []).length;
-  return `<div class="card gdo"><div class="gq"><span class="gn">3</span><h2>Co udělat?</h2></div>
-    <div class="gdg"><div class="gdl">${recs.length ? recs.map(r => { const i = App._grecs.findIndex(x => x.key === r.key);
-      return `<div class="bdo"><b>${esc(r.title)}</b>${r.offline ? `<span title="${esc(r.offline)}">${esc(r.offline)}</span>` : ''}<div class="row">${r.doIt ? `<button class="btn sm" onclick="A.guideDo(${i})">${esc(r.doIt.label)}</button>` : `<button class="btn sm" onclick="A.decide('${g.from}','${r.key}','ok')">Domluvím to</button>`}<button class="btn ghost sm" onclick="A.decide('${g.from}','${r.key}','skip')">Přeskočit</button></div></div>`; }).join('')
-      : `<div class="bdo ok"><b>${ico('check')} Nic dalšího teď neřeš.</b><span>Doporučení na tento týden jsou vyřízená.</span></div>`}
-      <div class="row">${nAll ? `<button class="btn ghost sm" onclick="A.probAll()">Všechny signály (${nAll})</button>` : ''}<button class="btn ghost sm gweek" onclick="A.guide(1)">${ico('clip')} Projít týden krok za krokem</button></div></div>
-      <div class="gtell"><h4>Řekni Robertovi</h4><button class="btn sm" onclick="A.msgSheet()">${ico('clip')} Zpráva pro Roberta</button>${F.P[0] ? `<div class="fbk ok"><ul><li>${esc(F.P[0])}</li></ul></div>` : ''}${F.Z[0] ? `<div class="fbk b"><ul><li>${esc(F.Z[0])}</li></ul></div>` : ''}</div></div></div>`;
+function doCard() {
+  const g = guideWeek(), done = LS.get('dec:' + g.from, {});
+  App._grecs = guideRecs();
+  const i = App._grecs.findIndex(r => !done[r.key]), r = App._grecs[i];
+  const nAll = (App._diag || []).length;
+  return `<div class="card gdo"><div class="gq"><h2>Co udělat?</h2></div>
+    ${r ? `<div class="bdo"><b>${esc(r.title)}</b>${r.offline ? `<span>${esc(r.offline)}</span>` : ''}
+      <div class="row">${r.doIt ? `<button class="btn sm" onclick="A.guideDo(${i})">${esc(r.doIt.label)}</button>` : `<button class="btn sm" onclick="A.decide('${g.from}','${r.key}','ok')">Domluvím to</button>`}
+      <button class="btn ghost sm" onclick="A.decide('${g.from}','${r.key}','skip')">Přeskočit</button></div></div>`
+      : '<p class="muted small">Žádný další úkol k řešení.</p>'}
+    <div class="coach-links">
+      <button class="btn ghost sm gweek" onclick="A.guide(1)">${ico('clip')} Projít týden</button>
+      ${nAll ? `<button class="btn ghost sm" onclick="A.probAll()">Všechny signály (${nAll})</button>` : ''}
+      <button class="btn ghost sm coach-message" onclick="A.msgSheet()">Zpráva pro Roberta</button>
+    </div></div>`;
 }
 /* Týdenní kontrola: skóre plnění 0–100 za minulý týden a 1–3 rozhodnutí na klik.
    Skóre: potvrzené dny 30 % · dny v limitu 30 % · chůze proti plánu 20 % · vážení 20 %. */
@@ -363,7 +370,7 @@ A.perWeek = mon => { App.per = { lvl: 'w', start: mon }; render(); };
 /* ---------- Den: plán proti skutečnosti, co ho rozhodlo a co s tím ---------- */
 function dayVerdict(date) {
   const s = S(), ev = evaluateDay(date), d = ev.d, B = d.base, day = ev.day; const out = []; let rec = '';
-  if (!ev.confirmed && date < todayISO()) out.push(['bad', 'Den nepotvrzený – jídla níž jsou plán, ne skutečnost.']);
+  if (!ev.confirmed && date < todayISO()) out.push(['warn', 'Den čeká na potvrzení. Dole je plán jídel.']);
   const short = Math.max(0, B.planWalk - (day.walk_min || 0)), shortK = short * B.walkPerMin + Math.max(0, B.planKcal - B.doneKcal);
   const over = ev.confirmed ? d.intake - B.maxIntake : 0;
   if (ev.confirmed && over > dayTol(B.maxIntake)) { const mv = Math.min(over, shortK);
@@ -371,10 +378,11 @@ function dayVerdict(date) {
     rec = mv >= over * 0.5 ? `Ten den rozhodla chůze. Když mu ${DAY_NAMES[dayIndex(date)].toLowerCase()} opakovaně nevychází, dej v ten den kratší cíl nebo trénink.` : B.cheatKcal ? 'Cheat má jít do rezervy dne nebo se pokrýt chůzí navíc – appka mu to nabízí, nevyužil to.' : 'Snědl víc, než měl plán – podívej se, který chod ujel.'; }
   else if (ev.confirmed && over < -300) { out.push(['warn', `Pod limit o ${fmt0(-over)} kcal.`]); rec = 'Jednou nevadí, opakovaně bere sval a končí hladem.'; }
   else if (ev.confirmed) out.push(['ok', 'Jídlo v limitu.']);
-  if (short > 5) out.push([short > B.planWalk * 0.5 ? 'bad' : 'warn', `Chůze ${day.walk_min || 0} z ${B.planWalk} min (−${fmt0(short * B.walkPerMin)} kcal).`]); else if (B.planWalk) out.push(['ok', `Chůze splněná (${day.walk_min || 0} min).`]);
+  if (B.planWalk && !ev.confirmed && !day.walk_min) out.push(['warn', 'Chůze bez zápisu.']);
+  else if (short > 5) out.push([short > B.planWalk * 0.5 ? 'bad' : 'warn', `Chůze ${day.walk_min || 0} z ${B.planWalk} min (−${fmt0(short * B.walkPerMin)} kcal).`]); else if (B.planWalk) out.push(['ok', `Chůze splněná (${day.walk_min || 0} min).`]);
   const cil = stepsTarget(s), bk = daySteps(day); if (bk == null) { if (date < todayISO()) out.push(['warn', 'Kroky nezapsané.']); } else if (bk < cil * 0.9) out.push(['warn', `Kroky ${fmt0(bk)} z ${fmt0(cil)}.`]);
-  if (B.planKcal > 0) out.push(B.doneKcal >= B.planKcal * 0.5 ? ['ok', 'Trénink odcvičený.'] : ['bad', 'Trénink vynechaný.']);
-  if (!rec && out.every(x => x[0] === 'ok')) rec = 'Den seděl.';
+  if (B.planKcal > 0) out.push(B.doneKcal >= B.planKcal * 0.5 ? ['ok', 'Trénink odcvičený.'] : ['warn', B.doneKcal ? 'Trénink zapsaný částečně.' : 'Trénink bez zápisu.']);
+  if (!rec && ev.confirmed && out.every(x => x[0] === 'ok')) rec = 'Den seděl.';
   return { out, rec, ev };
 }
 A.coachDaySheet = date => openSheet(() => {
@@ -384,7 +392,17 @@ A.coachDaySheet = date => openSheet(() => {
   const cil = stepsTarget(s), bk = daySteps(day);
   const nav = `<div class="row between nowrap"><button class="btn ghost sm" onclick="UI.closeModal();A.coachDaySheet('${addDays(date, -1)}')">‹ ${czDateShort(addDays(date, -1))}</button>${date < t ? `<button class="btn ghost sm" onclick="UI.closeModal();A.coachDaySheet('${addDays(date, 1)}')">${czDateShort(addDays(date, 1))} ›</button>` : ''}</div>`;
   const verdict = `<div class="card ${ev.stav === 'ok' ? 'tint-ok' : ev.stav === 'bad' ? 'tint-b' : 'tint-o'} stack s8">${out.map(([c, x]) => `<div class="small"><span class="${c}">${c === 'ok' ? '✓' : c === 'bad' ? '✗' : '!'}</span> ${esc(x)}</div>`).join('')}${rec ? `<div class="b">→ ${esc(rec)}</div>` : ''}</div>`;
-  const stats = `<div class="stats3"><div><b class="${ev.cheats.over ? 'bad' : ''}">${d.tot.kcal ? fmt0(d.intake) : '–'} <small>/ ${fmt0(B.maxIntake)}</small></b><span>snědeno / limit</span></div><div><b class="${ev.confirmed && B.totalOut - d.intake < B.deficit * 0.6 ? 'bad' : ''}">${ev.confirmed ? fmt0(B.totalOut - d.intake) : '–'} <small>/ ${fmt0(B.deficit)}</small></b><span>deficit / plán</span></div><div><b class="${d.tot.kcal && d.tot.p >= d.protTarget ? 'ok' : ''}">${d.tot.kcal ? fmt0(d.tot.p) : '–'} <small>/ ${fmt0(d.protTarget || S().protein_min)} g</small></b><span>bílkoviny</span></div></div>`;
+  const metric = (label, value, target, tone = '') => `<div><span>${label}</span><b class="${tone}">${value}</b>${target ? `<small>${target}</small>` : ''}</div>`;
+  const confirmed = ev.confirmed;
+  const walk = day.walk_min ?? 0;
+  const stats = `<div class="day-metrics">${[
+    metric('Snědeno', confirmed ? fmt0(d.intake) + ' kcal' : '–', 'limit ' + fmt0(B.maxIntake) + ' kcal', ev.cheats.over ? 'bad' : ''),
+    metric('Deficit', confirmed ? fmt0(B.totalOut - d.intake) + ' kcal' : '–', 'plán ' + fmt0(B.deficit) + ' kcal'),
+    metric('Bílkoviny', confirmed ? fmt0(d.tot.p) + ' g' : '–', 'cíl ' + fmt0(d.protTarget || s.protein_min) + ' g'),
+    metric('Ranní váha', m?.weight != null ? fmt1(m.weight) + ' kg' : '–', ''),
+    metric('Chůze', walk || confirmed ? walk + ' min' : '–', 'cíl ' + B.planWalk + ' min'),
+    metric('Běžné kroky', bk == null ? '–' : fmt0(bk), 'cíl ' + fmt0(cil)),
+  ].join('')}</div>`;
   const meals = `<div class="list">${d.courses.map((c, ci) => { const mm = day.meals[c.key] || {}; return `<div class="li static"><span class="g-k ${mm.eaten ? 'on' : ''}">${mm.eaten ? '✓' : ''}</span><span class="em">${ico(c.key === 'vecere2' ? 'cup' : 'fork')}</span><div class="tx"><b>${esc(c.sel || 'nevybráno')}</b><span>${esc(s.courses[ci].name)} · cíl ${fmt0(c.target)} kcal${c.edited ? ' · upraveno' : ''}${c.skipped ? ' · vynechal' : ''}</span></div><span class="val k ${c.kcal > c.target * 1.15 ? 'bad' : ''}">${c.kcal ? fmt0(c.kcal) : ''}</span></div>`; }).join('')}
     ${B.cheatKcal ? `<div class="li static cheat"><span class="g-k na"></span><span class="em">${ico('beer')}</span><div class="tx"><b>Cheat · ${esc(cheatPopis(day))}</b><span>${B.cheatCoverable ? `pokrýt ${B.cheatWalk} min chůze navíc` : 'větší, než jde uchodit'}</span></div><span class="val">${fmt0(B.cheatKcal)}</span></div>` : ''}</div>`;
   const move = `<div class="list"><div class="li static"><span class="em">${ico('walk')}</span><div class="tx"><b>Chůze ${day.walk_min || 0} z ${B.planWalk} min</b><span>${B.cheatWalk ? `z toho ${B.cheatWalk} min za cheat` : 'cíl dne'}</span></div><span class="val ${(day.walk_min || 0) >= B.planWalk - 5 ? 'ok' : 'bad'}">${(day.walk_min || 0) >= B.planWalk - 5 ? '✓' : '−' + (B.planWalk - (day.walk_min || 0))}</span></div>
@@ -393,10 +411,8 @@ A.coachDaySheet = date => openSheet(() => {
     ${tr.rpe ? `<div class="small muted">náročnost ${tr.rpe}/5${tr.feel ? ' · ' + esc(tr.feel) : ''}</div>` : ''}</div>`;
   const rest = `<div class="small muted">Váha ráno ${m && m.weight != null ? fmt1(m.weight) + ' kg' : '–'} · druhý den ${mNext && mNext.weight != null ? fmt1(mNext.weight) + ' kg' : '–'}</div>
     <div class="card stack s8"><b>Jak šel den</b>${checkinSummary(day) ? `<div>${esc(checkinSummary(day))}</div>` : '<div class="small muted">Nevyplnil.</div>'}${(day.checkin || {}).note ? `<div class="bubble" style="background:var(--p-bg)"><div>„${esc(day.checkin.note)}“</div></div>` : ''}</div>`;
-  const row7 = calcMeasurements(s, Meas()).filter(x => x.date <= date).pop(), pd = planAt(date), wk = day.walk_min || 0;
-  const stats2 = `<div class="stats3"><div><b>${m && m.weight != null ? fmt1(m.weight) : '–'} <small>kg</small></b><span>váha ráno${(wa => wa ? ` · průměr týdne ${fmt1(wa.avg)} · plán ${fmt1(planWeek(mondayOf(date)))}` : '')(wkAvgOf(mondayOf(date)))}</span></div><div><b class="${wk >= B.planWalk - 5 ? 'ok' : 'bad'}">${wk} <small>/ ${B.planWalk} min</small></b><span>chůze</span></div><div><b class="${bk != null && bk >= cil * 0.9 ? 'ok' : bk == null ? '' : 'bad'}">${bk == null ? '–' : fmt0(bk)}</b><span>běžné kroky · cíl ${fmt0(cil)}</span></div></div>`;
   return UI.sheetHtml(`${DAY_NAMES[dayIndex(date)]} ${czDateShort(date)}`, ev.stav === 'ok' ? 'potvrzený · den seděl' : ev.stav === 'bad' ? 'potvrzený · den neseděl' : ev.stav === 'dnes' ? 'probíhá' : 'nepotvrzený – níž je jen plán',
-    `${nav}${verdict}${stats}${stats2}<h3>Jídla – plán a skutečnost</h3>${meals}<h3>Pohyb</h3>${move}${rest}`,
+    `${nav}${verdict}${stats}<h3>${confirmed ? 'Zapsaná jídla' : 'Plán jídel'}</h3>${meals}<h3>Pohyb</h3>${move}${rest}`,
     `<button class="btn sec" onclick="A.trDaySheet('${date}')">${ico('dumbbell')} Upravit trénink dne</button>`);
 });
 /* novinky od minulé návštěvy */
@@ -1093,20 +1109,20 @@ A.guide = step => { App._gs = step || 1; openSheet(() => {
   if (st === 1) { const L = weekStory(g.from, g.to); const sc = weekScore(g.from, g.to);
     body = `${sc ? `<div class="gscore" style="--c:${scoreCol(sc.s)}"><b>${sc.s}</b><span>ze 100 · skóre plnění${hq('pSkore')}</span></div>` : ''}<div class="list">${L.map(x => `<div class="li static"><span class="em ${x.c}">${ico(x.ic)}</span><div class="tx"><b>${esc(x.txt)}</b></div></div>`).join('') || '<p class="muted">Za minulý týden zatím nejsou data.</p>'}</div>`;
     foot = `<button class="btn" onclick="A.gs(2)">Dál: proč ›</button>`; }
-  if (st === 2) { const D = diagnoza(g.from, g.to).list.slice(0, 4);
-    body = D.length ? `<div class="list">${D.map(x => `<div class="li static"><span class="em ${x.lv === 1 ? 'bad' : 'warn'}">${ico('alert')}</span><div class="tx"><b>${esc(x.title)}</b><span>${esc(x.sub || '')}</span></div></div>`).join('')}</div>` : `<div class="alert a3"><div>Týden šel podle plánu – žádný problém.</div></div>`;
+  if (st === 2) { const D = diagnoza(g.from, g.to).list.slice(0, 4), R = periodStats(g.from, g.to);
+    body = D.length ? `<div class="list">${D.map(x => `<div class="li static"><span class="em ${x.lv === 1 ? 'bad' : 'warn'}">${ico('alert')}</span><div class="tx"><b>${esc(x.title)}</b><span>${esc(x.sub || '')}</span></div></div>`).join('')}</div>` : `<div class="alert a2"><div>${R.conf ? 'V potvrzených dnech nejsou výrazné odchylky.' : 'Na vyhodnocení týdne chybí potvrzené dny.'}</div></div>`;
     foot = `<button class="btn ghost" onclick="A.gs(1)">‹ Zpět</button><button class="btn" onclick="A.gs(3)">Dál: co udělat ›</button>`; }
   if (st === 3) {
     body = recs.length ? recs.map((r, i) => { const d = done[r.key];
       return `<div class="grec ${d ? 'done' : ''}"><b>${i + 1}. ${esc(r.title)}</b>${r.why ? `<span>${esc(r.why)}</span>` : ''}${r.offline ? `<em>Co udělat: ${esc(r.offline)}</em>` : ''}
         ${d ? `<div class="row nowrap"><span class="ok small b">${ico('check')} ${d === 'ok' ? 'hotovo' : 'přeskočeno'}</span><button class="btn ghost sm" onclick="A.decide('${g.from}','${r.key}',null);window._sheetRedraw()">Vrátit</button></div>`
-          : `<div class="row">${r.doIt ? `<button class="btn sm" onclick="A.guideDo(${i})">${esc(r.doIt.label)}</button>` : `<button class="btn sm" onclick="A.decide('${g.from}','${r.key}','ok');window._sheetRedraw()">Domluvím to</button>`}<button class="btn sm ghost" onclick="A.decide('${g.from}','${r.key}','keep');window._sheetRedraw()">Přeskočit</button></div>`}</div>`; }).join('')
+          : `<div class="row">${r.doIt ? `<button class="btn sm" onclick="A.guideDo(${i})">${esc(r.doIt.label)}</button>${r.doIt.kind === 'go' ? `<button class="btn ghost sm" onclick="A.decide('${g.from}','${r.key}','ok');window._sheetRedraw()">Označit hotovo</button>` : ''}` : `<button class="btn sm" onclick="A.decide('${g.from}','${r.key}','ok');window._sheetRedraw()">Domluvím to</button>`}<button class="btn sm ghost" onclick="A.decide('${g.from}','${r.key}','skip');window._sheetRedraw()">Přeskočit</button></div>`}</div>`; }).join('')
       : `<div class="alert a3"><div>Nic nečeká na rozhodnutí. Plán nech, jak je.</div></div>`;
     App._grecs = recs;
     foot = `<button class="btn ghost" onclick="A.gs(2)">‹ Zpět</button><button class="btn" onclick="A.gs(4)">Dál: co mu říct ›</button>`; }
   if (st === 4) { body = `<p class="small muted">Podklady pro tvou zpětnou vazbu. Hotovou zprávu z nich i z toho, co jsi vyřešil, zkopíruješ jedním tlačítkem.</p><button class="btn" onclick="A.msgSheet()">${ico('clip')} Zpráva pro Roberta</button>${feedbackHtml(feedbackPoints(g.from, g.to))}`;
     foot = `<button class="btn ghost" onclick="A.gs(3)">‹ Zpět</button><button class="btn" onclick="A.gs(5)">Dál: shrnutí ›</button>`; }
-  if (st === 5) { const ok = recs.filter(r => done[r.key] === 'ok'), skip = recs.filter(r => done[r.key] === 'keep'), open = recs.filter(r => !done[r.key]);
+  if (st === 5) { const ok = recs.filter(r => done[r.key] === 'ok'), skip = recs.filter(r => ['skip', 'keep'].includes(done[r.key])), open = recs.filter(r => !done[r.key]);
     body = `<div class="list">${ok.map(r => `<div class="li static"><span class="em ok">${ico('check')}</span><div class="tx"><b>${esc(r.title)}</b><span>hotovo${r.offline ? ' · ' + esc(r.offline) : ''}</span></div></div>`).join('')}
       ${skip.map(r => `<div class="li static"><span class="em">${ico('clip')}</span><div class="tx"><b>${esc(r.title)}</b><span>přeskočeno</span></div></div>`).join('')}
       ${open.map(r => `<div class="li static"><span class="em warn">${ico('alert')}</span><div class="tx"><b>${esc(r.title)}</b><span>nerozhodnuto – vrať se do kroku 3</span></div></div>`).join('')}</div>
@@ -1116,10 +1132,12 @@ A.guide = step => { App._gs = step || 1; openSheet(() => {
 }); };
 A.gs = n => { App._gs = n; if (typeof window._sheetRedraw === 'function' && document.querySelector('.modal .gsteps')) window._sheetRedraw(); else A.guide(n); };
 A.guideDo = i => { const r = (App._grecs || [])[i]; if (!r || !r.doIt) { UI.toast('Doporučení se mezitím změnilo – obnovuji.'); render(); return; } const g = guideWeek();
-  const defer = r.doIt.kind === 'apply' || /replanSheet|goalCheckSheet/.test(r.doIt.js);   // vyřešeno až po potvrzení v náhledu
-  if (defer) App._pvDecide = { week: g.from, key: r.key }; else A.decide(g.from, r.key, 'ok');
-  if (r.doIt.kind === 'apply') { try { (new Function(r.doIt.js))(); } catch (e) { console.error(e); } if (window._sheetRedraw) window._sheetRedraw(); }
-  else { UI.closeModal(); (new Function(r.doIt.js))(); if (!defer) UI.toast('Až to vyřešíš, průvodce najdeš na Přehledu v Co udělat → Projít týden.'); } };
+  if (r.doIt.kind === 'apply') {
+    App._pvDecide = { week: g.from, key: r.key };
+    try { (new Function(r.doIt.js.replace(/&quot;/g, '"')))(); }
+    catch (e) { App._pvDecide = null; console.error(e); UI.toast('Návrh změny se nepodařilo otevřít.'); }
+  }
+  else { UI.closeModal(); (new Function(r.doIt.js))(); } };
 
 /* ---------- Co Robertovi říct (7. 10. 2026) ----------
    Zpětnou vazbu dává trenér osobně; appka mu připraví podklady z dat týdne: konkrétní
@@ -1166,11 +1184,11 @@ function todayStrip(s) {
   const wk = day.walk_min || 0, wt = d.base.planWalk, items = (day.act || {}).items || [], trDone = (day.act || {}).doneAll, st = dayStepsTotal(day);
   const y = addDays(t, -1), yev = evaluateDay(y);
   const it = (ok, ic, txt) => `<span class="ts ${ok === true ? 'ok' : ok === false ? 'no' : ''}">${ico(ic)}${txt}</span>`;
-  return `<div class="card tstrip" onclick="A.coachDaySheet('${t}')"><b>Robert dnes</b>
+  return `<button type="button" class="card tstrip" onclick="A.coachDaySheet('${t}')"><b>Robert dnes</b>
     ${it(!!m, 'scale', m ? `${fmt1(m.weight)} kg` : 'bez váhy')}${it(meals.length ? eaten === meals.length : null, 'fork', meals.length ? `jídla ${eaten}/${meals.length}` : 'jídla nenaplánovaná')}
     ${it(wk >= wt - 5 ? true : wk ? null : false, 'walk', `chůze ${wk}/${wt} min`)}${items.length ? it(!!trDone, 'dumbbell', trDone ? 'trénink hotový' : 'trénink čeká') : ''}
     ${it(st != null ? true : null, 'feet', st != null ? `${fmt0(st)} kroků` : 'kroky večer')}${it(!!day.reviewed, 'check', day.reviewed ? 'den potvrzený' : 'potvrzení večer')}
-    ${y >= s.start_date && !yev.confirmed ? it(false, 'alert', 'včerejšek nepotvrzený') : ''}<span class="chev">›</span></div>`;
+    ${y >= s.start_date && !yev.confirmed ? it(false, 'alert', 'včerejšek nepotvrzený') : ''}<span class="chev">›</span></button>`;
 }
 
 /* ---------- Denní brief trenéra (8. 10. 2026) ----------
@@ -1222,15 +1240,18 @@ function previewChange(d, label, msg) {
   const eff = [['Limit jídla dnes', fmt0(a.limit) + ' kcal', fmt0(b.limit) + ' kcal'], ['Tempo', `−${fmt2(a.kg)} kg/týden`, `−${fmt2(b.kg)} kg/týden`], ['Cíl podle plánu', a.plan ? czDate(a.plan) : '–', b.plan ? czDate(b.plan) : '–'], ['Termín cíle', a.termin ? czDate(a.termin) : 'nezadaný', b.termin ? czDate(b.termin) : 'nezadaný']]
     .filter(([, x, y]) => x !== y).map(([l, x, y]) => `<tr><td>${l}</td><td class="n muted">${x}</td><td class="n b">${y}</td></tr>`);
   App._pv = { d, label, msg };
-  openSheet(() => UI.sheetHtml('Zkontroluj změnu', esc(label),
+  const sheet = openSheet(() => UI.sheetHtml('Zkontroluj změnu', esc(label),
     `<p class="small muted">Nic se ještě nezměnilo. Takhle bude plán vypadat po potvrzení:</p>
      <div class="tbl"><table class="small"><tr><th>Co se mění</th><th class="n">Teď</th><th class="n">Po změně</th></tr>${rows.join('') || '<tr><td colspan="3" class="muted">nastavení beze změny</td></tr>'}</table></div>
      ${eff.length ? `<h3>Co z toho vyjde</h3><div class="tbl"><table class="small"><tr><th></th><th class="n">Teď</th><th class="n">Po změně</th></tr>${eff.join('')}</table></div>` : ''}
      <p class="hint">Robert uvidí nový limit hned. Změna se zapíše do Historie změn a jde vrátit.</p>`,
     `<button class="btn" onclick="A.pvOk()">Potvrdit změnu</button><button class="btn ghost" onclick="UI.closeModal()">Zrušit</button>`));
+  const close = sheet._onclose;
+  sheet._onclose = () => { close?.(); App._pv = null; App._pvDecide = null; };
 }
-A.pvOk = () => { const p = App._pv; if (!p) return; App._pv = null; UI.closeModal(); commitSettings(p.d, p.label, p.msg);
-  if (App._pvDecide) { const q = App._pvDecide; App._pvDecide = null; A.decide(q.week, q.key, 'ok'); } };
+A.pvOk = () => { const p = App._pv, q = App._pvDecide; if (!p) return;
+  UI.closeModal(); commitSettings(p.d, p.label, p.msg);
+  if (q) A.decide(q.week, q.key, 'ok'); };
 A.applyAdvice = json => previewChange({ ...S(), ...JSON.parse(json) }, 'Nastavení podle doporučení');
 A.replanApply = req => { const s = S(), r = replanCheck(), t = todayISO(), w = currentWeight(); const T = r ? r.termin : goalTermin(); UI.closeModal();
   previewChange({ ...s, rate_pct: req, goal_date: s.goal_date || T, plan_bases: (s.plan_bases || []).filter(b => b.date !== t).concat([{ date: t, weight: Math.round(w * 10) / 10 }]) }, 'Přeplánováno od dneška', `Plán od ${fmt1(w)} kg, tempo ${String(req).replace('.', ',')} %, termín ${czDate(T)}.`); };

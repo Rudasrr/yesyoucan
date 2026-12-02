@@ -51,16 +51,17 @@ VIEWS.dnes = function () {
   const tasks = dayTasks(App.date);
   const st = streakOk();
   return `
-  <div class="ph"><button class="iconbtn" onclick="A.dayShift(-1)" aria-label="předchozí den">‹</button>
+  <div class="ph today-head"><button class="iconbtn" onclick="A.dayShift(-1)" aria-label="předchozí den">‹</button>
     <div class="pt"><h1>${isToday ? 'Dnes' : dn}</h1><span class="sub">${isToday ? dn.toLowerCase() + ' ' : ''}${czDateShort(App.date)}</span></div>${isToday ? `<span class="chip2 acc">${ico('flame')} ${Math.max(st, weighStreak()) >= 1 ? `${Math.max(st, weighStreak())} ${sklon(Math.max(st, weighStreak()), 'den', 'dny', 'dní')} v řadě` : 'nová série'}</span>` : ''}
     <div class="act">${isToday ? '' : `<button class="btn sec sm" onclick="App.date=todayISO();render()">Dnes</button>`}<button class="iconbtn" onclick="A.dayShift(1)" ${isToday ? 'disabled' : ''} aria-label="další den">›</button><button class="iconbtn" onclick="A.dayMenu()" aria-label="další akce">⋯</button></div></div>
   ${s.maintain ? `<div class="notice">🏁 Udržování – cíl dosažen, deficit je nula. Jíš na celkový výdej.</div>` : isMaintWeek(s, App.date) ? `<div class="notice">Přestávka v deficitu – tento týden deficit nula, limit na celkovém výdeji. Jídlo, chůze i trénink jedou dál.</div>` : ''}
-  ${(App._rc = resumeCard())}
-  ${renderRings(d, day, s)}
   ${nextCard(day, tasks, s)}
-  ${isToday ? robertNudges(s, App._rc ? 1 : 2) : ''}
+  ${renderRings(d, day, s)}
+  <div class="card flush"><div class="list" id="timeline">${dayRows(d, day, tasks, s).join('')}</div></div>
   ${dayNotes(day, tasks)}
-  <div class="card flush"><div class="list" id="timeline">${dayRows(d, day, tasks, s).join('')}</div></div>`;
+  ${(App._rc = resumeCard())}
+  ${isToday ? robertNudges(s, App._rc ? 1 : 2) : ''}
+  ${isToday ? aheadCard(tasks, s) : ''}`;
 };
 A.dayShift = n => { const t = addDays(App.date, n); App.date = t > todayISO() ? todayISO() : t; render(); };
 
@@ -91,13 +92,13 @@ function nextCard(day, tasks, s) {
   const pastMeals = tasks.filter(t => t.meal && !t.done && t.due && t.chosen && t.at && timeToMin(t.at) + 60 <= nowMin());
   if (pastMeals.length >= 2 && !tasks.some(t => t.id === 'close_y'))
     return `<div class="nextc"><div class="t">Další krok</div><b>Odškrtni, co už jsi snědl</b><div class="how">${pastMeals.map(t => esc(s.courses.find(c => c.key === t.meal).name.toLowerCase())).join(', ')} – jedl jsi podle plánu? Co bylo jinak, oprav ťuknutím na jídlo v seznamu.</div>
-      <div class="row"><button class="btn write" onclick="A.eatenMany('${pastMeals.map(t => t.meal).join(',')}')">${ico('check')} Snědl jsem všechno do teď</button></div>${aheadCard(tasks, s)}</div>`;
+      <div class="row"><button class="btn write" onclick="A.eatenMany('${pastMeals.map(t => t.meal).join(',')}')">${ico('check')} Snědl jsem všechno do teď</button></div></div>`;
   const next = pickNext(tasks);
   if (!next) { const tm = addDays(todayISO(), 1); const ap = dayActivityPlan(tm); const nItems = (ap.items || []).length;
     return `<div class="nextc done"><div class="t">Dnešek</div><b>Všechno hotové. Pěkná práce.</b><div class="how">Zítra: ráno váha${nItems ? `, trénink (${nItems} ${sklon(nItems, 'cvik', 'cviky', 'cviků')})` : ''} a ${ap.walk_min ?? s.walk_min} minut chůze.</div></div>`; }
   const c = next.meal ? s.courses.find(x => x.key === next.meal) : null; const sel = c ? (day.meals[next.meal] || {}).sel : null;
   const title = next.id === 'weigh' ? 'Ráno na váhu' : c ? `${c.name} v ${c.time}${sel && sel !== SITUACE && sel !== VYNECHAT ? ' – ' + esc(sel) : ''}` : next.id === 'walk' ? `Chůze ${(day.act || {}).planWalk || s.walk_min} min` : next.id === 'training' ? 'Trénink' : next.id === 'steps' ? 'Zapiš kroky z telefonu' : next.id === 'close' ? 'Potvrď den' : esc(next.tx || '');
-  return `<div class="nextc"><div class="t">Další krok</div><b>${next.id === 'close_y' ? 'Potvrď včerejšek' : title}</b>${nextHow(next, day, s) ? `<div class="how">${nextHow(next, day, s)}</div>` : ''}<div class="row">${nextAction(next, s)}</div>${aheadCard(tasks, s)}</div>`;
+  return `<div class="nextc"><div class="t">Další krok</div><b>${next.id === 'close_y' ? 'Potvrď včerejšek' : title}</b>${nextHow(next, day, s) ? `<div class="how">${nextHow(next, day, s)}</div>` : ''}<div class="row">${nextAction(next, s)}</div></div>`;
 }
 /* jedna věta „jak na to“ ke každému kroku */
 function nextHow(next, day, s) {
@@ -271,25 +272,27 @@ A.walkSheet = () => openSheet(() => {
 
 /* ---- kroky: celkem z telefonu, appka odečte procházku; nikdy se nepředvyplňují ---- */
 A.stepsSheet = () => openSheet(() => {
-  const s = S(), day = effectiveDay(App.date), cil = stepsTarget(s), tot = dayStepsTotal(day), real = daySteps(day), w2 = currentWeight();
+  const date = App.date, s = S(), day = effectiveDay(date), cil = stepsTarget(s), tot = dayStepsTotal(day), real = daySteps(day), w2 = currentWeight();
   const wk = walkSteps(day, s.walk_kmh); const splneno = real != null && real >= cil; const sm = stepsMiss(s, day, w2);
-  return UI.sheetHtml('Kroky', `cíl běžné chůze ${fmt0(cil)} · nastavuje trenér`,
-    `<div class="field"><label class="f">Kroky dnes celkem – číslo z telefonu nebo hodinek${hq('rKroky')}</label>${stepper('steps-in', tot == null ? '' : tot, 500, 0, 80000, 'A.setSteps(this.value)', 'kroků')}</div>
+  return UI.sheetHtml('Kroky', czDate(date),
+    `<div class="field"><label class="f" for="steps-in">Celkem z telefonu nebo hodinek${hq('rKroky')}</label><input id="steps-in" type="number" inputmode="numeric" min="0" max="80000" step="1" value="${tot ?? ''}" placeholder="Počet kroků"></div>
      <p class="small muted">${day.walk_min ? `Tvoje chůze ${day.walk_min} min je zhruba ${fmt0(wk)} kroků – ty odečtu, cíl je běžná chůze mimo ni (schody, práce, nákup).` : 'Zapiš celé číslo. Až zapíšeš i chůzi v minutách, její kroky odečtu – cíl je běžná chůze mimo ni.'}</p>
      ${real == null ? '' : `<div class="stats3"><div><b>${fmt0(tot)}</b><span>celkem</span></div><div><b>−${fmt0(wk)}</b><span>chůze</span></div><div><b class="${splneno ? 'ok' : 'warn'}">${fmt0(real)}</b><span>běžná · cíl ${fmt0(cil)}</span></div></div>
        ${(() => { const act = effectiveDay(App.date).act || {}; if (act.stepsBase == null) return '';
-         const dk = (real - act.stepsBase) * kcalPerStep(w2); return dk >= 0 ? `<div class="tipg">${ico('star')}<span>O ${fmt0(real - act.stepsBase)} kroků víc než tvůj průměr – dnes můžeš sníst o ${fmt0(dk)} kcal víc.</span></div>` : `<div class="small muted">Víc kroků = víc jídla, deficit zůstává. Tvůj průměr je ${fmt0(act.stepsBase)} kroků.</div>`; })()}
+         const dk = (real - act.stepsBase) * kcalPerStep(w2); return dk >= 0 ? `<div class="tipg">${ico('star')}<span>O ${fmt0(real - act.stepsBase)} kroků víc než tvůj průměr · limit tohoto dne je o ${fmt0(dk)} kcal vyšší.</span></div>` : `<div class="small muted">Víc kroků = víc jídla, deficit zůstává. Tvůj průměr je ${fmt0(act.stepsBase)} kroků.</div>`; })()}
        ${splneno ? `<div class="alert a3"><div>${real > cil ? `O ${fmt0(real - cil)} kroků nad cíl trenéra.` : 'Cíl trenéra splněný.'}</div></div>`
          : (effectiveDay(App.date).act || {}).stepsBase != null ? `<div class="small muted">Do cíle trenéra ${fmt0(cil)} chybí ${fmt0(sm.chybi)} kroků.</div>`
          : `<div class="small muted">Do cíle trenéra ${fmt0(cil)} chybí ${fmt0(sm.chybi)} kroků – zítra třeba schody nebo kratší procházka navíc.</div>`}`}
-     <div class="field"><label class="f">Km chůze za den – nepovinné, z Apple Health</label><div class="numf"><input type="text" inputmode="decimal" id="km-in" value="${day.km != null ? String(day.km).replace('.', ',') : ''}" placeholder="např. 6,4" onchange="A.setKm(this.value)"><span>km</span></div><div class="hint">Z km a kroků appka spočítá tvou délku kroku – procházku pak odečte přesněji.</div></div>`);
+     <div class="field"><label class="f">Km chůze za den – nepovinné, z Apple Health</label><div class="numf"><input type="text" inputmode="decimal" id="km-in" value="${day.km != null ? String(day.km).replace('.', ',') : ''}" placeholder="např. 6,4" onchange="A.setKm(this.value)"><span>km</span></div><div class="hint">Z km a kroků appka spočítá tvou délku kroku – procházku pak odečte přesněji.</div></div>`,
+    `<button class="btn write" onclick="A.setSteps(document.getElementById('steps-in').value,'${date}');UI.closeModal()">Uložit kroky</button>`);
 });
 
 /* ---- potvrzení dne: výchozí „jedl jsem podle plánu“, výjimky se opraví ťuknutím ----
    Dřív musel Robert odškrtat pět jídel, jinak appka nevěděla, co snědl, a den se
    o půlnoci hodnotil podle plánu. Teď večer jedno ťuknutí; co bylo jinak, opraví
    u jídla (jiné jídlo, mimo dům, vynechat) nebo u cheatu. */
-A.closeDay = () => openSheet(() => {
+A.closeDay = () => {
+  const sheet = openSheet(() => {
   const date = App.date, s = S(), day = effectiveDay(date), ev = evaluateDay(date), d = ev.d;
   const done = !!day.reviewed;
   const rows = s.courses.map((c, ci) => { const m = day.meals[c.key] || {}; const cc = d.courses[ci];
@@ -304,10 +307,26 @@ A.closeDay = () => openSheet(() => {
      ${realCoach() && !App.preview ? '' : `<div class="lh" style="padding-left:0">Jak šel den – pár ťuknutí pro trenéra</div>${checkinHtml(date, day)}`}`,
     done ? `<button class="btn sec" onclick="UI.closeModal()">Hotovo</button><button class="btn ghost write" onclick="A.unconfirmDay()">Ještě opravit</button>`
       : `<button class="btn sec" onclick="UI.closeModal()">Ještě ne</button>`);
-});
+  });
+  return returnToTodayOnClose(sheet);
+};
+function returnToTodayOnClose(sheet) {
+  if (!App._backToday) return sheet;
+  const close = sheet._onclose;
+  sheet._onclose = () => {
+    close?.();
+    if (sheet._confirmingDay) return;
+    App._backToday = false; App._catchup = null; App.date = todayISO();
+    render();
+  };
+  return sheet;
+}
 A.closeDayOk = () => {
+  const date = App.date;
+  const sheet = [...document.querySelectorAll('.modal')].pop();
+  if (sheet) sheet._confirmingDay = true;
   UI.closeModal(); Undo.run('Den potvrzen', () => {
-    const day = getDay(App.date); const eff = effectiveDay(App.date);
+    const day = getDay(date); const eff = effectiveDay(date);
     // co má vybrané jídlo a není vynechané, se počítá jako snědené podle plánu
     S().courses.forEach(c => { const m = eff.meals[c.key] || {}; if (m.sel && m.sel !== VYNECHAT) { day.meals[c.key] = { ...(day.meals[c.key] || {}), sel: m.sel, eaten: true }; } });
     day.reviewed = true; saveDay(day);
@@ -315,8 +334,8 @@ A.closeDayOk = () => {
     if (App._catchup && App._catchup.length) { const nx = App._catchup.shift(); App.date = nx; setTimeout(() => A.closeDay(), 60); }
     else if (App._backToday) { App._backToday = false; App._catchup = null; App.date = todayISO(); }
     render(); },
-  () => { const ev = evaluateDay(App.date); return ev.ok ? 'Den potvrzený a seděl. Zítra stejně.' : 'Den potvrzený. Zítra to dorovnáš.'; }); };
-A.unconfirmDay = () => { UI.closeModal(); Undo.run('Potvrzení zrušeno', () => { const day = getDay(App.date); day.reviewed = false; saveDay(day); render(); }, 'Den zase čeká na potvrzení.'); };
+  () => { const ev = evaluateDay(date); return ev.ok ? 'Den potvrzený a seděl.' : 'Den potvrzený.'; }); };
+A.unconfirmDay = () => { const date = App.date; UI.closeModal(); Undo.run('Potvrzení zrušeno', () => { const day = getDay(date); day.reviewed = false; saveDay(day); render(); }, 'Den zase čeká na potvrzení.'); };
 A.toCourse = key => A.mealSheet(key);
 A.toggleCourse = key => A.mealSheet(key);
 
@@ -552,7 +571,7 @@ function robertNudges(s, max = 2) {   // s týdenním shrnutím nahoře jen jedn
   const tm = addDays(t, 1), wk = getWeek(mondayOf(tm)); const nTm = (wk.plan[dayIndex(tm)] || []).filter(Boolean).length;
   if (nTm < 3 && nowMin() >= 12 * 60) out.push({ ic: 'cal', t: 'Na zítřek nemáš naplánovaná jídla.', sub: 'Appka je navrhne podle limitu.', btn: `<button class="btn sm write" onclick="App.week='${mondayOf(tm)}';A.planTab('jidla');go('plan');setTimeout(()=>A.genWeek('empty'),60)">Naplánovat</button>` });
   const yd = effectiveDay(y), yItems = ((yd.act || {}).items || []).length, yDone = Object.values((yd.training || {}).done || {}).some(Boolean) || Object.keys((yd.training || {}).log || {}).length;
-  if (y >= s.start_date && yItems && !yDone) out.push({ ic: 'dumbbell', t: 'Včera ti utekl trénink.', sub: 'Když jsi cvičil, zapiš to. Když ne, nevadí – drž dnešní plán.', btn: `<button class="btn sm sec write" onclick="App.date='${y}';App._backToday=true;render();A.trainSheet()">Zapsat včerejší</button>` });
+  if (y >= s.start_date && yItems && !yDone) out.push({ ic: 'dumbbell', t: 'Včera ti utekl trénink.', sub: 'Když jsi cvičil, zapiš to. Když ne, nevadí – drž dnešní plán.', btn: `<button class="btn sm sec write" onclick="App.date='${y}';render();A.trainSheet()">Zapsat včerejší</button>` });
   const yr = Store.rows('days', Store.ownerId()).find(x => x.data.date === y); if (y >= s.start_date && !(yr && yr.data.steps != null) && !stepsHistFor(t))
     out.push({ ic: 'feet', t: 'Chybí včerejší kroky.', sub: 'Zdraví → Kroky → včerejší číslo.', btn: `<input type="text" inputmode="numeric" placeholder="kroky" class="ninp" onchange="A.fillSteps('${y}',this.value)">` });
   if (!out.length) return '';

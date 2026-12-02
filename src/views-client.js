@@ -593,14 +593,17 @@ function barChart(vals, labels, goal) {
 /* Průvodce Plánem (7. 10. 2026): co je další krok týdne – naplánovat, nakoupit, uvařit – a jedno tlačítko.
    Robert nemusí přemýšlet, kde začít; hotový krok je zelený. */
 function planGuide() {
-  if (App.ro) return ''; const s = S(), t = todayISO(), mon = mondayOf(t), wk = getWeek(mon);
+  if (App.ro) return '';
+  const s = S(), t = todayISO(), current = mondayOf(t), mon = App.week || current;
+  if (mon < current) return '';
+  const wk = getWeek(mon);
   const di = [0, 1, 2, 3, 4, 5, 6].filter(i => addDays(mon, i) >= t); const slots = di.length * s.courses.length;
   const filled = di.reduce((a, i) => a + wk.plan[i].filter(Boolean).length, 0);
   let shopDone = 1, shopN = 0; try { const w = currentWeight(); const L = calcShopping(s, Foods(), Recipes(), wk.plan, w, weekActs(mon, w), di); const sh = getShop(mon);
     const k = L.filter(x => !(x.pantry && pantryState(x.food, x.g) === 'mam')); shopN = k.length; shopDone = shopN ? k.filter(x => sh.checked[x.food]).length / shopN : 1; } catch (e) { }
   const step = filled < slots * 0.7 ? 1 : shopN && shopDone < 0.8 ? 2 : 3;
   const st = [['Naplánovat jídla', filled >= slots * 0.7, `${filled} z ${slots} jídel`], ['Nakoupit', step > 2 || (shopN && shopDone >= 0.8), shopN ? `${Math.round(shopDone * 100)} % v košíku` : 'nic k nákupu'], ['Uvařit dopředu', false, 'krabičky na další dny']];
-  const btn = step === 1 ? `<button class="btn" onclick="A.planTab('jidla');A.genWeek('empty')">Naplánuj mi zbytek týdne</button>` : step === 2 ? `<button class="btn" onclick="A.planTab('nakup')">Otevřít nákupní seznam</button>` : `<button class="btn sec" onclick="A.planTab('vareni')">Co uvařit dopředu</button>`;
+  const btn = step === 1 ? `<button class="btn" onclick="A.planTab('jidla');A.genWeek('empty')">${mon === current ? 'Naplánuj mi zbytek týdne' : 'Naplánuj mi týden'}</button>` : step === 2 ? `<button class="btn" onclick="A.planTab('nakup')">Otevřít nákupní seznam</button>` : `<button class="btn sec" onclick="A.planTab('vareni')">Co uvařit dopředu</button>`;
   return `<div class="card pguide"><div class="gsteps">${st.map(([l, ok, sub], i) => `<span class="${i + 1 === step ? 'on' : ok ? 'ok' : ''}">${ok && i + 1 !== step ? ico('check') : i + 1} ${l}</span>`).join('')}</div>
     <div class="small muted">${esc(st[step - 1][2])}</div>${btn}</div>`;
 }

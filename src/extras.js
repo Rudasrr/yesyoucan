@@ -539,11 +539,11 @@ function strideM() {
   return (App._stride = n >= 3 ? Math.min(0.95, Math.max(0.6, km * 1000 / st)) : 0.75);
 }   // běžná chůze = celkem z telefonu − zapsaná chůze
 function dayStepsTotal(day) { return day && day.steps != null ? Number(day.steps) : null; }
-A.setSteps = v => {
+A.setSteps = (v, date = App.date) => {
   const r = omez(v, 0, 80000);
   if (r.mimo) UI.toast('Kroky zapisuju v rozmezí 0 až 80 000.');
   const n = r.n;
-  Undo.run('Kroky', () => { const day = getDay(App.date); day.steps = n == null ? null : n; saveDay(day); }, () => stepsHodnoceni(daySteps(effectiveDay(App.date))));
+  Undo.run('Kroky', () => { const day = getDay(date); day.steps = n == null ? null : n; saveDay(day); }, () => stepsHodnoceni(daySteps(effectiveDay(date))));
   render();
 };
 /* Zhodnocení dne podle kroků: nad cíl pochvala, pod cíl konkrétní cena za týden. */
